@@ -1,0 +1,51 @@
+# PROTOTYPE — throwaway. Regenerate the Xcode project with: xcodegen generate
+name: LyricsSpike
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  LyricsSpike:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.lyricscard.spike.k7x2q9
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: 歌词验证
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
+        UIBackgroundModes: [location]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocationWhenInUseUsageDescription: 开车时用定位让歌词卡片在锁屏后继续更新。位置不存储、不上传。
+        NSLocationAlwaysAndWhenInUseUsageDescription: 开车时用定位让歌词卡片在锁屏后继续更新。位置不存储、不上传。
+    dependencies:
+      - target: LyricsSpikeWidget
+  LyricsSpikeWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.lyricscard.spike.k7x2q9.widget
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: 歌词验证
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
