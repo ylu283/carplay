@@ -8,35 +8,43 @@ final class CardPresenter {
 
     /// Starts the 歌词卡片. Only succeeds while the app is in the foreground.
     func start(showing content: CardContent) async throws {
-        for stale in Activity<LyricsCardAttributes>.activities {
-            await stale.end(nil, dismissalPolicy: .immediate)
-        }
+        await endAll()
         activity = try Activity.request(
-            attributes: LyricsCardAttributes(),
-            content: ActivityContent(state: Self.state(for: content), staleDate: nil),
-            pushType: nil)
+            attributes: LyricsCardAttributes(), content: Self.activityContent(for: content), pushType: nil)
     }
 
     func show(_ content: CardContent) async {
-        await activity?.update(ActivityContent(state: Self.state(for: content), staleDate: nil))
+        await activity?.update(Self.activityContent(for: content))
     }
 
-    func end() async {
-        await activity?.end(nil, dismissalPolicy: .immediate)
+    /// Ends every 歌词卡片, including one left behind by an earlier launch of the app.
+    func endAll() async {
+        for existing in Activity<LyricsCardAttributes>.activities {
+            await existing.end(nil, dismissalPolicy: .immediate)
+        }
         activity = nil
     }
 
-    private static func state(for content: CardContent) -> LyricsCardAttributes.ContentState {
-        LyricsCardAttributes.ContentState(
-            currentLine: text(for: content.currentLine),
-            nextLine: content.nextLine.map(text(for:)) ?? "",
-            dimmed: false)
+    /// Returns once the current 歌词卡片 has been ended or dismissed, by anyone.
+    func waitUntilEnded() async {
+        guard let activity else { return }
+        for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+            return
+        }
+    }
+
+    private static func activityContent(for content: CardContent) -> ActivityContent<LyricsCardAttributes.ContentState> {
+        ActivityContent(
+            state: LyricsCardAttributes.ContentState(
+                currentLine: text(for: content.currentLine),
+                nextLine: content.nextLine.map(text(for:)) ?? ""),
+            staleDate: nil)
     }
 
     private static func text(for line: CardLine) -> String {
         switch line {
         case .lyric(let text): return text
-        case .placeholder: return "♪"
+        case .placeholder: return LyricsCardAttributes.placeholderText
         }
     }
 }

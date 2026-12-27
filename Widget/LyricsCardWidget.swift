@@ -19,11 +19,11 @@ struct LyricsCardLiveActivity: Widget {
                     Text(context.state.currentLine).lineLimit(1)
                 }
             } compactLeading: {
-                Text("♪")
+                Text(LyricsCardAttributes.placeholderText)
             } compactTrailing: {
                 EmptyView()
             } minimal: {
-                Text("♪")
+                Text(LyricsCardAttributes.placeholderText)
             }
         }
         // CarPlay Dashboard renders the small family.
@@ -52,6 +52,5 @@ struct LyricsCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(family == .small ? 6 : 14)
-        .opacity(state.dimmed ? 0.5 : 1)
     }
 }

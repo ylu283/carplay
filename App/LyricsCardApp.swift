@@ -31,6 +31,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("歌词卡片")
+            .task { await trip.endLeftoverCard() }
         }
     }
 }

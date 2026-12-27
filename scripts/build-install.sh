@@ -12,14 +12,19 @@ if [[ -z "$team" ]]; then
 fi
 
 derived="${DERIVED_DATA:-build/DerivedData}"
+log="$derived/build.log"
+mkdir -p "$derived"
 xcodegen generate --quiet
-xcodebuild -project LyricsCard.xcodeproj -scheme LyricsCard -configuration Debug \
+if ! xcodebuild -project LyricsCard.xcodeproj -scheme LyricsCard -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" build \
-  | grep -E "error:|warning: unre|BUILD" || true
+  -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" build > "$log" 2>&1; then
+  grep -E "error:|BUILD" "$log" >&2 || tail -n 20 "$log" >&2
+  echo "Build failed; nothing installed. Full log: $log" >&2
+  exit 1
+fi
+echo "** BUILD SUCCEEDED **"
 
 app="$derived/Build/Products/Debug-iphoneos/LyricsCard.app"
-[[ -d "$app" ]] || { echo "Build produced no app" >&2; exit 1; }
 
 if [[ "${1:-}" == "--no-install" ]]; then
   echo "Built $app"

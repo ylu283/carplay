@@ -11,13 +11,17 @@ final class TripController: ObservableObject {
 
     private let presenter = CardPresenter()
     private let keepAlive = KeepAlive()
-    private var loop: Task<Void, Never>?
+    private var cardUpdates: Task<Void, Never>?
+    private var cardEndWatch: Task<Void, Never>?
+    private var isStarting = false
 
     /// Seconds the built-in sample rests on its last line before starting over.
     private let sampleRestartDelay: TimeInterval = 5
 
     func start() async {
-        guard !inTrip else { return }
+        guard !inTrip, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
         var engine = Self.sampleEngine(startingAt: Date())
         do {
             try await presenter.start(showing: engine.frame(at: Date()).content)
@@ -29,7 +33,14 @@ final class TripController: ObservableObject {
         inTrip = true
         keepAlive.start()
 
-        loop = Task { [weak self] in
+        // The card cannot be restarted from the background, so if it is dismissed the 行程 is over.
+        cardEndWatch = Task { [weak self] in
+            await self?.presenter.waitUntilEnded()
+            guard !Task.isCancelled else { return }
+            await self?.stop()
+        }
+
+        cardUpdates = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 let frame = engine.frame(at: Date())
@@ -48,11 +59,19 @@ final class TripController: ObservableObject {
     }
 
     func stop() async {
-        loop?.cancel()
-        loop = nil
-        await presenter.end()
+        cardEndWatch?.cancel()
+        cardEndWatch = nil
+        cardUpdates?.cancel()
+        cardUpdates = nil
+        await presenter.endAll()
         keepAlive.stop()
         inTrip = false
+    }
+
+    /// Clears a 歌词卡片 left on screen by an earlier launch that no longer has a 行程 behind it.
+    func endLeftoverCard() async {
+        guard !inTrip, !isStarting else { return }
+        await presenter.endAll()
     }
 
     private static func sampleEngine(startingAt start: Date) -> LyricsEngine {

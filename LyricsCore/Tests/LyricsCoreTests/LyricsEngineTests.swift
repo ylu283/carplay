@@ -36,7 +36,7 @@ private func engine() -> LyricsEngine {
     #expect(engine().frame(at: t0 + 14).nextChange == t0 + 20)
 }
 
-@Test func showsPlaceholderWithFirstLineUpcomingBeforeTheLyricsStart() {
+@Test func showsPlaceholderWithFirstLineNextBeforeTheLyricsStart() {
     let frame = engine().frame(at: t0 + 3)
 
     #expect(frame.content.currentLine == .placeholder)
@@ -44,7 +44,7 @@ private func engine() -> LyricsEngine {
     #expect(frame.nextChange == t0 + 10)
 }
 
-@Test func staysOnTheLastLineWithNothingUpcoming() {
+@Test func staysOnTheLastLineWithNoNextLine() {
     let frame = engine().frame(at: t0 + 45)
 
     #expect(frame.content.currentLine == .lyric("third"))

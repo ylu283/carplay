@@ -65,14 +65,14 @@ public struct LyricsEngine: Sendable {
         let lines = lyrics.lines
         // Index of the 当前行; nil while playback is still before the first line.
         let current = lines.lastIndex { $0.start <= position }
-        let upcoming = current.map { $0 + 1 } ?? 0
-        let hasUpcoming = upcoming < lines.count
+        let next = current.map { $0 + 1 } ?? 0
+        let hasNext = next < lines.count
         return CardFrame(
             content: CardContent(
                 currentLine: current.map { .lyric(lines[$0].text) } ?? .placeholder,
-                nextLine: hasUpcoming ? .lyric(lines[upcoming].text) : nil),
-            nextChange: hasUpcoming
-                ? observation.observedAt + (lines[upcoming].start - observation.position)
+                nextLine: hasNext ? .lyric(lines[next].text) : nil),
+            nextChange: hasNext
+                ? observation.observedAt + (lines[next].start - observation.position)
                 : nil)
     }
 }
