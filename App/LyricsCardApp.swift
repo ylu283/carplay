@@ -35,13 +35,13 @@ struct ContentView: View {
                         LabeledContent("Spotify", value: "已连接")
                         Button("退出登录", role: .destructive) { spotify.signOut() }
                     } else {
-                        if spotify.sessionExpired {
+                        if spotify.signInExpired {
                             Label("Spotify 登录已失效，歌词卡片无法跟随播放。请重新登录。", systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                         } else {
                             LabeledContent("Spotify", value: "未登录")
                         }
-                        Button(spotify.sessionExpired ? "重新登录 Spotify" : "登录 Spotify") { Task { await signIn() } }
+                        Button(spotify.signInExpired ? "重新登录 Spotify" : "登录 Spotify") { Task { await signIn() } }
                     }
                     if let signInError {
                         Text(signInError).foregroundStyle(.red)
@@ -62,7 +62,7 @@ struct ContentView: View {
                 if let error = trip.lastError {
                     Section("最近的错误") {
                         Text(error.message).foregroundStyle(.red)
-                        Text(error.at, format: .dateTime.month().day().hour().minute().second())
+                        Text(error.occurredAt, format: .dateTime.month().day().hour().minute().second())
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }

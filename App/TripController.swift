@@ -15,7 +15,7 @@ final class TripController: ObservableObject {
 
     struct Problem: Equatable {
         let message: String
-        let at: Date
+        let occurredAt: Date
     }
 
     /// Whether the track being played has 同步歌词.
@@ -156,7 +156,7 @@ final class TripController: ObservableObject {
     }
 
     private func report(_ message: String) {
-        lastError = Problem(message: message, at: Date())
+        lastError = Problem(message: message, occurredAt: Date())
         log.record("problem: \(message)")
     }
 
@@ -197,7 +197,7 @@ final class TripController: ObservableObject {
                 self.log.record("lyrics: none")
             case .failed:
                 self.lyricsStatus = .unavailable
-                self.log.record("lyrics: lookup failed")
+                self.report("歌词服务连不上，没能查询「\(track.name)」的歌词。")
                 guard self.lyricsRetriesLeft > 0 else { break }
                 self.lyricsRetriesLeft -= 1
                 self.lyricsRetryAt = Date().addingTimeInterval(self.lyricsRetryDelay)

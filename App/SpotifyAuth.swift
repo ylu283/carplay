@@ -32,7 +32,7 @@ final class SpotifyAuth: ObservableObject {
 
     @Published private(set) var isSignedIn: Bool
     /// True when Spotify stopped accepting the session, until the user signs in again or signs out.
-    @Published private(set) var sessionExpired = false
+    @Published private(set) var signInExpired = false
 
     private let clientID: String
     private let keychain = KeychainItem(service: "local.lyricscard.spotify", account: "refresh-token")
@@ -95,7 +95,7 @@ final class SpotifyAuth: ObservableObject {
         keychain.delete()
         discardAccessToken()
         isSignedIn = false
-        sessionExpired = false
+        signInExpired = false
     }
 
     /// A token good for at least the next minute, refreshing it first if needed.
@@ -104,7 +104,7 @@ final class SpotifyAuth: ObservableObject {
             return accessToken
         }
         guard let refreshToken = keychain.read() else {
-            if isSignedIn { sessionExpired = true }
+            if isSignedIn { signInExpired = true }
             isSignedIn = false
             throw AuthError.notSignedIn
         }
@@ -149,7 +149,7 @@ final class SpotifyAuth: ObservableObject {
             if (try? JSONDecoder().decode(TokenFailure.self, from: data))?.error == "invalid_grant" {
                 // The refresh token is no longer accepted; signing in again is the only way forward.
                 signOut()
-                sessionExpired = true
+                signInExpired = true
                 throw AuthError.notSignedIn
             }
             throw AuthError.tokenRequestFailed(status)
@@ -161,7 +161,7 @@ final class SpotifyAuth: ObservableObject {
         accessToken = tokens.access_token
         accessTokenExpiry = Date().addingTimeInterval(TimeInterval(tokens.expires_in))
         isSignedIn = true
-        sessionExpired = false
+        signInExpired = false
     }
 
     private struct TokenFailure: Decodable {

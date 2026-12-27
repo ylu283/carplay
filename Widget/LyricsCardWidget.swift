@@ -31,7 +31,7 @@ struct LyricsCardLiveActivity: Widget {
     }
 }
 
-/// 当前行 on up to two lines, 下一行 on one, nothing else; dimmed while paused.
+/// 当前行 on up to two lines, 下一行 on one, nothing else; dimmed while playback is not moving.
 /// Sizes were settled on the car screen.
 struct LyricsCardView: View {
     @Environment(\.activityFamily) private var family

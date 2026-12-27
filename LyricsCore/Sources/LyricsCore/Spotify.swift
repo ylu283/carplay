@@ -20,7 +20,8 @@ public struct Track: Equatable, Sendable {
 
 /// The 播放状态 as Spotify reports it.
 public struct SpotifyPlayback: Equatable, Sendable {
-    /// The track being played; nil for anything that is not music (podcast, advert).
+    /// The track being played; nil for anything that is not music (podcast, advert) or that Spotify
+    /// has no identity for (a file from the listener's own device).
     public let track: Track?
     public let position: TimeInterval
     public let isPlaying: Bool
@@ -30,9 +31,9 @@ public struct SpotifyPlayback: Equatable, Sendable {
         guard !data.isEmpty else { return nil }
         let response = try JSONDecoder().decode(Response.self, from: data)
         let track: Track? = response.currently_playing_type == "track"
-            ? response.item.map {
+            ? response.item.flatMap { item in item.id.map { (item, $0) } }.map {
                 Track(
-                    id: $0.id, name: $0.name, artists: $0.artists.map(\.name),
+                    id: $1, name: $0.name, artists: $0.artists.map(\.name),
                     album: $0.album.name, duration: TimeInterval($0.duration_ms) / 1000)
             }
             : nil
@@ -49,7 +50,7 @@ public struct SpotifyPlayback: Equatable, Sendable {
         let item: Item?
 
         struct Item: Decodable {
-            let id: String
+            let id: String?
             let name: String
             let duration_ms: Int
             let album: Named

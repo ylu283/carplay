@@ -65,3 +65,21 @@ private let playingTrack = Data("""
     #expect(PollPacing.delay(after: .rateLimited(retryAfter: 1)) == 5)
     #expect(PollPacing.delay(after: .rateLimited(retryAfter: nil)) == 30)
 }
+
+@Test func treatsAFileFromTheListenersDeviceAsNotATrackItCanLookUp() throws {
+    let localFile = Data("""
+    {
+      "progress_ms": 5000, "is_playing": true, "currently_playing_type": "track",
+      "item": {
+        "id": null, "name": "Home Recording", "duration_ms": 100000,
+        "album": { "name": "" }, "artists": [ { "name": "Someone" } ]
+      }
+    }
+    """.utf8)
+
+    let state = try #require(try SpotifyPlayback.decode(localFile))
+
+    #expect(state.track == nil)
+    #expect(state.position == 5)
+    #expect(state.isPlaying)
+}

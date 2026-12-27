@@ -8,7 +8,7 @@ struct LyricsCardAttributes: ActivityAttributes {
         var currentLine: String
         /// Text of the 下一行; empty when there is none.
         var nextLine: String
-        /// True while playback is paused: the card stays on its line, dimmed.
+        /// True while playback is not moving (paused, or nothing playing): the card holds still, dimmed.
         var isDimmed: Bool
     }
 

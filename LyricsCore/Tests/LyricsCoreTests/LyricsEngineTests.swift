@@ -208,15 +208,42 @@ private func playback(
     #expect(engine.frame(at: t0 + 12.5).content.currentLine == .lyric("second"))
 }
 
-@Test func doesNotJitterWhenPlaybackIsWithinASecondOfWhereItWasExpected() {
+@Test func doesNotGoBackALineWhenPlaybackIsWithinASecondOfWhereItWasExpected() {
+    var engine = engine()
+    #expect(engine.frame(at: t0 + 14.5).content.currentLine == .lyric("second"))
+
+    // Spotify says 0:13.5, exactly a second behind and still on the line before: noise, not a seek.
+    engine.observe(playback(at: 13.5, observedAt: t0 + 14.5))
+
+    #expect(engine.frame(at: t0 + 14.5).content.currentLine == .lyric("second"))
+    #expect(engine.frame(at: t0 + 14.5).nextChange == t0 + 20)
+}
+
+@Test func doesNotSkipAheadALineWhenPlaybackIsWithinASecondOfWhereItWasExpected() {
     var engine = engine()
 
-    // Polls that come back a little early and a little late: measurement noise, not a seek.
-    engine.observe(playback(at: 12.6, observedAt: t0 + 12))
-    #expect(engine.frame(at: t0 + 12).nextChange == t0 + 14)
-    engine.observe(playback(at: 12.2, observedAt: t0 + 13))
-    #expect(engine.frame(at: t0 + 13).nextChange == t0 + 14)
+    engine.observe(playback(at: 14.4, observedAt: t0 + 13.5))
+
     #expect(engine.frame(at: t0 + 13.5).content.currentLine == .lyric("first"))
+    #expect(engine.frame(at: t0 + 14).content.currentLine == .lyric("second"))
+}
+
+@Test func goesBackALineWhenPlaybackIsJustOverASecondBehind() {
+    var engine = engine()
+
+    engine.observe(playback(at: 13.4, observedAt: t0 + 14.5))
+
+    #expect(engine.frame(at: t0 + 14.5).content.currentLine == .lyric("first"))
+}
+
+@Test func sharpensItsTimingFromSmallDeviationsThatLeaveTheShownLineAlone() {
+    var engine = engine()
+
+    // Playback is really 0.6 s ahead of the first estimate; the line shown is the same either way.
+    engine.observe(playback(at: 12.6, observedAt: t0 + 12))
+
+    #expect(engine.frame(at: t0 + 12).content.currentLine == .lyric("first"))
+    #expect(engine.frame(at: t0 + 12).nextChange == t0 + 13.4)
 }
 
 @Test func keepsAdvancingOnLocalTimeWhileNoObservationsArrive() {
