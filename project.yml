@@ -30,6 +30,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         SpotifyClientID: $(SPOTIFY_CLIENT_ID)
+        SpotifyRedirectURI: $(SPOTIFY_REDIRECT_URI)
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         UIBackgroundModes: [location]

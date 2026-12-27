@@ -94,3 +94,26 @@ private func engine() -> LyricsEngine {
     #expect(frame.content.nextLine == nil)
     #expect(frame.nextChange == nil)
 }
+
+@Test func tracksASequenceOfObservationsThroughSeekPauseAndResume() {
+    var engine = LyricsEngine(lyrics: song)
+    #expect(engine.frame(at: t0).content.currentLine == .placeholder)
+
+    // Playing from the top.
+    engine.observe(PlaybackObservation(position: 0, isPlaying: true, observedAt: t0))
+    #expect(engine.frame(at: t0 + 10.5).content.currentLine == .lyric("first"))
+
+    // Five seconds later Spotify reports 0:21: the listener dragged forward.
+    engine.observe(PlaybackObservation(position: 21, isPlaying: true, observedAt: t0 + 15))
+    #expect(engine.frame(at: t0 + 15).content.currentLine == .lyric("third"))
+
+    // Dragged back to 0:12, then paused there.
+    engine.observe(PlaybackObservation(position: 12, isPlaying: false, observedAt: t0 + 20))
+    #expect(engine.frame(at: t0 + 300).content.currentLine == .lyric("first"))
+
+    // Resumed five minutes later from the same spot.
+    engine.observe(PlaybackObservation(position: 12, isPlaying: true, observedAt: t0 + 320))
+    #expect(engine.frame(at: t0 + 321).content.currentLine == .lyric("first"))
+    #expect(engine.frame(at: t0 + 322).content.currentLine == .lyric("second"))
+    #expect(engine.frame(at: t0 + 322).nextChange == t0 + 328)
+}

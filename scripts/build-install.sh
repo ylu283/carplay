@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the app and installs it on the connected iPhone.
-# Needs APPLE_TEAM_ID and SPOTIFY_CLIENT_ID in .env (not in version control).
+# Needs APPLE_TEAM_ID, SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI in .env (not in version control).
 # Before installing: stop the 行程 in the app and swipe the app away.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,9 +10,10 @@ setting() {
 }
 team=$(setting APPLE_TEAM_ID)
 spotify_client_id=$(setting SPOTIFY_CLIENT_ID)
-for name in team spotify_client_id; do
+spotify_redirect_uri=$(setting SPOTIFY_REDIRECT_URI)
+for name in team spotify_client_id spotify_redirect_uri; do
   if [[ -z "${!name}" ]]; then
-    echo "A required setting is missing from .env (APPLE_TEAM_ID, SPOTIFY_CLIENT_ID)" >&2
+    echo "A required setting is missing from .env (APPLE_TEAM_ID, SPOTIFY_CLIENT_ID, SPOTIFY_REDIRECT_URI)" >&2
     exit 1
   fi
 done
@@ -23,7 +24,7 @@ mkdir -p "$derived"
 xcodegen generate --quiet
 if ! xcodebuild -project LyricsCard.xcodeproj -scheme LyricsCard -configuration Debug \
   -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" SPOTIFY_CLIENT_ID="$spotify_client_id" build > "$log" 2>&1; then
+  -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" SPOTIFY_CLIENT_ID="$spotify_client_id" SPOTIFY_REDIRECT_URI="$spotify_redirect_uri" build > "$log" 2>&1; then
   grep -E "error:|BUILD" "$log" >&2 || tail -n 20 "$log" >&2
   echo "Build failed; nothing installed. Full log: $log" >&2
   exit 1

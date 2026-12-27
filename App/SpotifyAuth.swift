@@ -11,6 +11,7 @@ final class SpotifyAuth: ObservableObject {
         case notSignedIn
         case signInRejected(String)
         case tokenRequestFailed(Int)
+        case rateLimited(retryAfter: TimeInterval?)
 
         var errorDescription: String? {
             switch self {
@@ -18,12 +19,14 @@ final class SpotifyAuth: ObservableObject {
             case .notSignedIn: return "需要登录 Spotify。"
             case .signInRejected(let reason): return "Spotify 登录没有完成（\(reason)）。"
             case .tokenRequestFailed(let status): return "Spotify 登录失败（\(status)）。"
+            case .rateLimited: return "Spotify 暂时限制了请求，请稍后再试。"
             }
         }
     }
 
-    static let redirectURI = "lyricscard-spotify-login://callback"
-    static let callbackScheme = "lyricscard-spotify-login"
+    /// Where Spotify sends the browser after sign-in; must match the app's Spotify dashboard entry.
+    let redirectURI: String
+    var callbackScheme: String { URL(string: redirectURI)?.scheme ?? "" }
     private static let scopes = "user-read-playback-state user-read-currently-playing"
     private static let tokenURL = URL(string: "https://accounts.spotify.com/api/token")!
 
@@ -35,15 +38,18 @@ final class SpotifyAuth: ObservableObject {
     private var accessTokenExpiry = Date.distantPast
     private var pendingVerifier: String?
     private var pendingState: String?
+    /// Bumped on sign-out so a token reply already on its way cannot sign the user back in.
+    private var sessionEpoch = 0
 
     init() {
         clientID = (Bundle.main.object(forInfoDictionaryKey: "SpotifyClientID") as? String) ?? ""
+        redirectURI = (Bundle.main.object(forInfoDictionaryKey: "SpotifyRedirectURI") as? String) ?? ""
         isSignedIn = keychain.read() != nil
     }
 
     /// The page to open in the browser to begin signing in.
     func beginSignIn() throws -> URL {
-        guard !clientID.isEmpty else { throw AuthError.notConfigured }
+        guard !clientID.isEmpty, !callbackScheme.isEmpty else { throw AuthError.notConfigured }
         let verifier = PKCE.makeVerifier()
         let state = PKCE.makeVerifier()
         pendingVerifier = verifier
@@ -52,7 +58,7 @@ final class SpotifyAuth: ObservableObject {
         components.queryItems = [
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "scope", value: Self.scopes),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
@@ -76,16 +82,16 @@ final class SpotifyAuth: ObservableObject {
         try await requestTokens([
             "grant_type": "authorization_code",
             "code": code,
-            "redirect_uri": Self.redirectURI,
+            "redirect_uri": redirectURI,
             "client_id": clientID,
             "code_verifier": verifier,
         ])
     }
 
     func signOut() {
+        sessionEpoch += 1
         keychain.delete()
-        accessToken = nil
-        accessTokenExpiry = .distantPast
+        discardAccessToken()
         isSignedIn = false
     }
 
@@ -123,22 +129,37 @@ final class SpotifyAuth: ObservableObject {
             .replacingOccurrences(of: "+", with: "%2B")
             .data(using: .utf8)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let epoch = sessionEpoch
+        // Spotify may hand out a new refresh token with this reply. Run the request in its own task
+        // so that cancelling the caller (a 行程 ending) cannot drop a reply that is already on its way.
+        let (data, response) = try await Task { try await URLSession.shared.data(for: request) }.value
+        guard epoch == sessionEpoch else { throw AuthError.notSignedIn }
+
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
         guard status == 200 else {
-            if status == 400 || status == 401 {
+            if status == 429 {
+                throw AuthError.rateLimited(
+                    retryAfter: http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init))
+            }
+            if (try? JSONDecoder().decode(TokenFailure.self, from: data))?.error == "invalid_grant" {
                 // The refresh token is no longer accepted; signing in again is the only way forward.
                 signOut()
+                throw AuthError.notSignedIn
             }
             throw AuthError.tokenRequestFailed(status)
         }
         let tokens = try JSONDecoder().decode(TokenResponse.self, from: data)
+        if let refreshToken = tokens.refresh_token, !keychain.write(refreshToken), keychain.read() == nil {
+            throw AuthError.tokenRequestFailed(status)
+        }
         accessToken = tokens.access_token
         accessTokenExpiry = Date().addingTimeInterval(TimeInterval(tokens.expires_in))
-        if let refreshToken = tokens.refresh_token {
-            keychain.write(refreshToken)
-        }
         isSignedIn = true
+    }
+
+    private struct TokenFailure: Decodable {
+        let error: String
     }
 
     private struct TokenResponse: Decodable {
@@ -169,13 +190,18 @@ struct KeychainItem {
         return String(data: data, encoding: .utf8)
     }
 
-    func write(_ value: String) {
-        delete()
+    /// Stores the value, replacing any existing one. Returns whether it was stored.
+    @discardableResult
+    func write(_ value: String) -> Bool {
+        let data = Data(value.utf8)
+        let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
         var attributes = query
-        attributes[kSecValueData as String] = Data(value.utf8)
+        attributes[kSecValueData as String] = data
         // Readable while the phone is locked, so a 行程 can refresh the session in the background.
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(attributes as CFDictionary, nil)
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
     func delete() {

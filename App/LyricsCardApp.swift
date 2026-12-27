@@ -54,7 +54,7 @@ struct ContentView: View {
         signInError = nil
         do {
             let callback = try await webAuthenticationSession.authenticate(
-                using: try spotify.beginSignIn(), callbackURLScheme: SpotifyAuth.callbackScheme)
+                using: try spotify.beginSignIn(), callbackURLScheme: spotify.callbackScheme)
             try await spotify.finishSignIn(callback: callback)
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             return

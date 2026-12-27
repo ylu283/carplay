@@ -5,8 +5,8 @@ import LyricsCore
 @MainActor
 final class SpotifyPlaybackSource {
     enum Answer {
-        /// What is playing, or nil when nothing is.
-        case playback(SpotifyPlayback?, receivedAt: Date)
+        /// What is playing (nil when nothing is) and our best estimate of when Spotify measured it.
+        case playback(SpotifyPlayback?, measuredAt: Date)
         case rateLimited(retryAfter: TimeInterval?)
         case signedOut
         case failed
@@ -25,6 +25,8 @@ final class SpotifyPlaybackSource {
             token = try await auth.validAccessToken()
         } catch SpotifyAuth.AuthError.notSignedIn, SpotifyAuth.AuthError.notConfigured {
             return .signedOut
+        } catch SpotifyAuth.AuthError.rateLimited(let retryAfter) {
+            return .rateLimited(retryAfter: retryAfter)
         } catch {
             return auth.isSignedIn ? .failed : .signedOut
         }
@@ -35,15 +37,16 @@ final class SpotifyPlaybackSource {
         let sentAt = Date()
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse else { return .failed }
-        // Spotify measured the position somewhere between sending and receiving; split the difference.
-        let receivedAt = sentAt.addingTimeInterval(Date().timeIntervalSince(sentAt) / 2)
+        // Timed by our own clock, not Spotify's timestamp field. The position was measured somewhere
+        // between sending and receiving, so split the difference.
+        let measuredAt = sentAt.addingTimeInterval(Date().timeIntervalSince(sentAt) / 2)
 
         switch http.statusCode {
         case 200:
             guard let playback = try? SpotifyPlayback.decode(data) else { return .failed }
-            return .playback(playback, receivedAt: receivedAt)
+            return .playback(playback, measuredAt: measuredAt)
         case 204:
-            return .playback(nil, receivedAt: receivedAt)
+            return .playback(nil, measuredAt: measuredAt)
         case 401:
             auth.discardAccessToken()
             return .failed

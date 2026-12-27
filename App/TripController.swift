@@ -20,6 +20,8 @@ final class TripController: ObservableObject {
     private var lineChange: Task<Void, Never>?
     private var cardEndWatch: Task<Void, Never>?
     private var isStarting = false
+    /// Identifies the latest `refreshCard` call, so an older one that was mid-flight stands down.
+    private var refreshGeneration = 0
 
     func start() async {
         guard !inTrip, !isStarting else { return }
@@ -57,13 +59,13 @@ final class TripController: ObservableObject {
     }
 
     func stop() async {
+        inTrip = false
         for task in [cardEndWatch, polling, lineChange] { task?.cancel() }
         cardEndWatch = nil
         polling = nil
         lineChange = nil
         await presenter.endAll()
         keepAlive.stop()
-        inTrip = false
     }
 
     /// Clears a 歌词卡片 left on screen by an earlier launch that no longer has a 行程 behind it.
@@ -75,9 +77,10 @@ final class TripController: ObservableObject {
     /// Asks Spotify where playback is and returns how long to wait before asking again.
     private func pollPlayback() async -> TimeInterval {
         switch await playbackSource.fetch() {
-        case .playback(let playback, let receivedAt):
+        case .playback(let playback, let measuredAt):
+            // 校准: the engine re-locates the 当前行 from wherever playback really is.
             engine.observe(playback.map {
-                PlaybackObservation(position: $0.position, isPlaying: $0.isPlaying, observedAt: receivedAt)
+                PlaybackObservation(position: $0.position, isPlaying: $0.isPlaying, observedAt: measuredAt)
             })
             lastError = nil
             await refreshCard()
@@ -97,10 +100,15 @@ final class TripController: ObservableObject {
 
     /// Shows what the card should show now and arranges to come back when that next changes.
     private func refreshCard() async {
+        guard inTrip else { return }
+        refreshGeneration += 1
+        let generation = refreshGeneration
         let frame = engine.frame(at: Date())
         if frame.content != shownContent {
             shownContent = frame.content
             await presenter.show(frame.content)
+            // The 行程 may have ended, or a newer refresh taken over, while the card was updating.
+            guard inTrip, generation == refreshGeneration else { return }
         }
         lineChange?.cancel()
         guard let nextChange = frame.nextChange else { return }
