@@ -148,9 +148,14 @@ final class TripController: ObservableObject {
         case .playback(let playback, let measuredAt):
             // 校准: the engine re-locates the 当前行 when this differs from what it expected.
             if let playback {
-                engine.observe(PlaybackObservation(
+                let observation = PlaybackObservation(
                     trackID: playback.track?.id, position: playback.position, isPlaying: playback.isPlaying,
-                    observedAt: measuredAt))
+                    observedAt: measuredAt)
+                // Noted for diagnosis: how far Spotify's position is from where the card thought it was.
+                if playback.isPlaying, let drift = engine.drift(of: observation), abs(drift) >= 0.3 {
+                    log.record(String(format: "position %.1fs, %+.1fs from expected", playback.position, drift))
+                }
+                engine.observe(observation)
                 followTrack(playback.track)
             } else {
                 // Spotify stops reporting a paused track after a few seconds: hold the line, keep the track.

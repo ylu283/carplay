@@ -417,3 +417,20 @@ private func engine(
     #expect(engine.frame(at: t0 + 1).content.currentLine == .placeholder)
     #expect(engine.frame(at: t0 + 1).content.isDimmed)
 }
+
+// MARK: - Drift
+
+@Test func reportsHowFarAnObservationIsFromWhereItExpectedPlayback() {
+    let engine = engine()
+
+    #expect(engine.drift(of: playback(at: 12.5, observedAt: t0 + 12)) == 0.5)
+    #expect(engine.drift(of: playback(at: 9, observedAt: t0 + 12)) == -3)
+}
+
+@Test func hasNoDriftToReportAcrossATrackChangeOrAPause() {
+    let engine = engine()
+
+    #expect(engine.drift(of: playback(at: 1, observedAt: t0 + 12, track: "other")) == nil)
+    #expect(engine.drift(of: playback(at: 12, isPlaying: false, observedAt: t0 + 12)) == nil)
+    #expect(LyricsEngine().drift(of: playback(at: 12, observedAt: t0 + 12)) == nil)
+}

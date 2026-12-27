@@ -98,14 +98,21 @@ public struct LyricsEngine: Sendable {
     /// the threshold re-locates the 当前行. Anything smaller is measurement noise: it never changes
     /// what the card shows now, only sharpens the timing of the changes still to come.
     public mutating func observe(_ new: PlaybackObservation?) {
-        if let new, let expected = observation,
-           new.trackID == expected.trackID, new.isPlaying == expected.isPlaying,
-           abs(new.position - expected.position(at: new.observedAt)) <= tuning.calibrationThreshold {
+        if let new, let drift = drift(of: new), abs(drift) <= tuning.calibrationThreshold {
             var refined = self
             refined.observation = new
             guard refined.frame(at: new.observedAt).content == frame(at: new.observedAt).content else { return }
         }
         observation = new
+    }
+
+    /// How far ahead of where the engine expects playback to be an observation is, in seconds
+    /// (negative when behind); nil when there is nothing to compare it with (another track, a pause
+    /// or resume, or no earlier observation).
+    public func drift(of new: PlaybackObservation) -> TimeInterval? {
+        guard let expected = observation, new.trackID == expected.trackID, new.isPlaying == expected.isPlaying
+        else { return nil }
+        return new.position - expected.position(at: new.observedAt)
     }
 
     /// Records that Spotify reports nothing playing, which it does a few seconds into a pause.
