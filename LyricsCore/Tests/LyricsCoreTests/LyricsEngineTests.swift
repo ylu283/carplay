@@ -60,3 +60,37 @@ private func engine() -> LyricsEngine {
     #expect(frame.content.currentLine == .lyric("second"))
     #expect(frame.nextChange == t0 + 7)
 }
+
+// MARK: - Following observed playback
+
+@Test func followsTheMostRecentPlaybackObservation() {
+    var engine = engine()
+
+    // Twelve seconds in, Spotify reports the listener has jumped ahead to 0:15.
+    engine.observe(PlaybackObservation(position: 15, isPlaying: true, observedAt: t0 + 12))
+
+    let frame = engine.frame(at: t0 + 13)
+    #expect(frame.content.currentLine == .lyric("second"))
+    #expect(frame.nextChange == t0 + 17)
+}
+
+@Test func holdsItsPlaceWhilePlaybackIsPaused() {
+    var engine = engine()
+    engine.observe(PlaybackObservation(position: 11, isPlaying: false, observedAt: t0 + 11))
+
+    let frame = engine.frame(at: t0 + 60)
+
+    #expect(frame.content.currentLine == .lyric("first"))
+    #expect(frame.nextChange == nil)
+}
+
+@Test func showsOnlyThePlaceholderWhenNothingIsPlaying() {
+    var engine = engine()
+    engine.observe(nil)
+
+    let frame = engine.frame(at: t0 + 11)
+
+    #expect(frame.content.currentLine == .placeholder)
+    #expect(frame.content.nextLine == nil)
+    #expect(frame.nextChange == nil)
+}

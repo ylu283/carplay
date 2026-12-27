@@ -9,26 +9,33 @@ final class TripController: ObservableObject {
     @Published private(set) var inTrip = false
     @Published private(set) var lastError: String?
 
+    let spotify = SpotifyAuth()
+
+    private lazy var playbackSource = SpotifyPlaybackSource(auth: spotify)
     private let presenter = CardPresenter()
     private let keepAlive = KeepAlive()
-    private var cardUpdates: Task<Void, Never>?
+    private var engine = LyricsEngine()
+    private var shownContent: CardContent?
+    private var polling: Task<Void, Never>?
+    private var lineChange: Task<Void, Never>?
     private var cardEndWatch: Task<Void, Never>?
     private var isStarting = false
-
-    /// Seconds the built-in sample rests on its last line before starting over.
-    private let sampleRestartDelay: TimeInterval = 5
 
     func start() async {
         guard !inTrip, !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
-        var engine = Self.sampleEngine(startingAt: Date())
+
+        // Until real lyrics are wired in, every track shows the built-in sample.
+        engine = LyricsEngine(lyrics: SampleLyrics.song)
+        let content = engine.frame(at: Date()).content
         do {
-            try await presenter.start(showing: engine.frame(at: Date()).content)
+            try await presenter.start(showing: content)
         } catch {
             lastError = "无法启动歌词卡片：\(error.localizedDescription)"
             return
         }
+        shownContent = content
         lastError = nil
         inTrip = true
         keepAlive.start()
@@ -40,29 +47,20 @@ final class TripController: ObservableObject {
             await self?.stop()
         }
 
-        cardUpdates = Task { [weak self] in
+        polling = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let frame = engine.frame(at: Date())
-                await self.presenter.show(frame.content)
-                let wake: Date
-                if let nextChange = frame.nextChange {
-                    wake = nextChange
-                } else {
-                    // Simulated playback only: loop the sample so the card keeps moving.
-                    wake = Date().addingTimeInterval(self.sampleRestartDelay)
-                    engine = Self.sampleEngine(startingAt: wake)
-                }
-                try? await Task.sleep(for: .seconds(max(0.05, wake.timeIntervalSinceNow)))
+                let delay = await self.pollPlayback()
+                try? await Task.sleep(for: .seconds(delay))
             }
         }
     }
 
     func stop() async {
-        cardEndWatch?.cancel()
+        for task in [cardEndWatch, polling, lineChange] { task?.cancel() }
         cardEndWatch = nil
-        cardUpdates?.cancel()
-        cardUpdates = nil
+        polling = nil
+        lineChange = nil
         await presenter.endAll()
         keepAlive.stop()
         inTrip = false
@@ -74,9 +72,42 @@ final class TripController: ObservableObject {
         await presenter.endAll()
     }
 
-    private static func sampleEngine(startingAt start: Date) -> LyricsEngine {
-        LyricsEngine(
-            lyrics: SampleLyrics.song,
-            observation: PlaybackObservation(position: 0, observedAt: start))
+    /// Asks Spotify where playback is and returns how long to wait before asking again.
+    private func pollPlayback() async -> TimeInterval {
+        switch await playbackSource.fetch() {
+        case .playback(let playback, let receivedAt):
+            engine.observe(playback.map {
+                PlaybackObservation(position: $0.position, isPlaying: $0.isPlaying, observedAt: receivedAt)
+            })
+            lastError = nil
+            await refreshCard()
+            return PollPacing.delay(after: .answered)
+        case .rateLimited(let retryAfter):
+            // Keep showing lines from the last known position while waiting.
+            return PollPacing.delay(after: .rateLimited(retryAfter: retryAfter))
+        case .signedOut:
+            engine.observe(nil)
+            lastError = "需要登录 Spotify。"
+            await refreshCard()
+            return PollPacing.delay(after: .failed)
+        case .failed:
+            return PollPacing.delay(after: .failed)
+        }
+    }
+
+    /// Shows what the card should show now and arranges to come back when that next changes.
+    private func refreshCard() async {
+        let frame = engine.frame(at: Date())
+        if frame.content != shownContent {
+            shownContent = frame.content
+            await presenter.show(frame.content)
+        }
+        lineChange?.cancel()
+        guard let nextChange = frame.nextChange else { return }
+        lineChange = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0.05, nextChange.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            await self?.refreshCard()
+        }
     }
 }

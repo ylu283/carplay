@@ -20,14 +20,21 @@ public struct SyncedLyrics: Equatable, Sendable {
     }
 }
 
-/// Where playback was at a known moment.
+/// Where playback was at a known moment, and whether it was moving.
 public struct PlaybackObservation: Equatable, Sendable {
     public let position: TimeInterval
+    public let isPlaying: Bool
     public let observedAt: Date
 
-    public init(position: TimeInterval, observedAt: Date) {
+    public init(position: TimeInterval, isPlaying: Bool = true, observedAt: Date) {
         self.position = position
+        self.isPlaying = isPlaying
         self.observedAt = observedAt
+    }
+
+    /// The playback position at `now`, assuming nothing changed since the observation.
+    func position(at now: Date) -> TimeInterval {
+        isPlaying ? position + now.timeIntervalSince(observedAt) : position
     }
 }
 
@@ -52,17 +59,24 @@ public struct CardFrame: Equatable, Sendable {
 
 /// Decides what the 歌词卡片 shows from 同步歌词 and the observed playback position.
 public struct LyricsEngine: Sendable {
-    private let lyrics: SyncedLyrics
-    private let observation: PlaybackObservation
+    private var lyrics: SyncedLyrics?
+    private var observation: PlaybackObservation?
 
-    public init(lyrics: SyncedLyrics, observation: PlaybackObservation) {
+    public init(lyrics: SyncedLyrics? = nil, observation: PlaybackObservation? = nil) {
         self.lyrics = lyrics
         self.observation = observation
     }
 
+    /// Records where playback is now; nil when nothing is playing.
+    public mutating func observe(_ observation: PlaybackObservation?) {
+        self.observation = observation
+    }
+
     public func frame(at now: Date) -> CardFrame {
-        let position = observation.position + now.timeIntervalSince(observation.observedAt)
-        let lines = lyrics.lines
+        guard let lines = lyrics?.lines, let observation else {
+            return CardFrame(content: CardContent(currentLine: .placeholder, nextLine: nil), nextChange: nil)
+        }
+        let position = observation.position(at: now)
         // Index of the 当前行; nil while playback is still before the first line.
         let current = lines.lastIndex { $0.start <= position }
         let next = current.map { $0 + 1 } ?? 0
@@ -71,7 +85,7 @@ public struct LyricsEngine: Sendable {
             content: CardContent(
                 currentLine: current.map { .lyric(lines[$0].text) } ?? .placeholder,
                 nextLine: hasNext ? .lyric(lines[next].text) : nil),
-            nextChange: hasNext
+            nextChange: hasNext && observation.isPlaying
                 ? observation.observedAt + (lines[next].start - observation.position)
                 : nil)
     }
