@@ -7,9 +7,30 @@ final class TripController: ObservableObject {
     static let shared = TripController()
 
     @Published private(set) var inTrip = false
-    @Published private(set) var lastError: String?
+    /// The most recent thing that went wrong in this 行程, kept after it clears up so it can be reported.
+    @Published private(set) var lastError: Problem?
+    /// The track Spotify is playing, as "name – artist"; nil when it is not playing music.
+    @Published private(set) var trackTitle: String?
+    @Published private(set) var lyricsStatus = LyricsStatus.noTrack
+
+    struct Problem: Equatable {
+        let message: String
+        let at: Date
+    }
+
+    /// Whether the track being played has 同步歌词.
+    enum LyricsStatus {
+        case noTrack
+        case looking
+        case found
+        case noSyncedLyrics
+        /// The lyrics service could not be reached.
+        case unavailable
+    }
 
     let spotify = SpotifyAuth()
+    let keepAlive = KeepAlive()
+    let log = TripLog()
 
     private lazy var playbackSource = SpotifyPlaybackSource(auth: spotify)
     private let lyricsSource = LyricsSource()
@@ -17,7 +38,6 @@ final class TripController: ObservableObject {
     private let lyricsLibrary = LyricsLibrary(
         directory: URL.applicationSupportDirectory.appendingPathComponent("Lyrics", isDirectory: true))
     private let presenter = CardPresenter()
-    private let keepAlive = KeepAlive()
     private var engine = LyricsEngine()
     private var shownContent: CardContent?
     private var polling: Task<Void, Never>?
@@ -33,6 +53,8 @@ final class TripController: ObservableObject {
     private let lyricsRetryLimit = 3
     private var cardEndWatch: Task<Void, Never>?
     private var isStarting = false
+    /// What the last poll of Spotify came back with, so only changes are logged.
+    private var lastPollOutcome: String?
     /// Identifies the latest `refreshCard` call, so an older one that was mid-flight stands down.
     private var refreshGeneration = 0
 
@@ -48,18 +70,21 @@ final class TripController: ObservableObject {
         do {
             try await presenter.start(showing: content)
         } catch {
-            lastError = "无法启动歌词卡片：\(error.localizedDescription)"
+            report("无法启动歌词卡片：\(error.localizedDescription)")
             return
         }
         shownContent = content
         lastError = nil
+        lastPollOutcome = nil
         inTrip = true
+        log.beginTrip()
         keepAlive.start()
 
         // The card cannot be restarted from the background, so if it is dismissed the 行程 is over.
         cardEndWatch = Task { [weak self] in
             await self?.presenter.waitUntilEnded()
             guard !Task.isCancelled else { return }
+            self?.log.record("card ended outside the app")
             await self?.stop()
         }
 
@@ -73,7 +98,10 @@ final class TripController: ObservableObject {
     }
 
     func stop() async {
+        if inTrip { log.record("trip stop") }
         inTrip = false
+        trackTitle = nil
+        lyricsStatus = .noTrack
         for task in [cardEndWatch, polling, lineChange, lyricsLookup] { task?.cancel() }
         lyricsLookup = nil
         cardEndWatch = nil
@@ -98,27 +126,47 @@ final class TripController: ObservableObject {
                 PlaybackObservation(
                     trackID: $0.track?.id, position: $0.position, isPlaying: $0.isPlaying, observedAt: measuredAt)
             })
-            lastError = nil
+            notePoll(playback.map { $0.isPlaying ? "playing" : "paused" } ?? "nothing playing", problem: nil)
             followTrack(playback?.track)
             await refreshCard()
             return PollPacing.delay(after: .answered)
         case .rateLimited(let retryAfter):
             // Keep showing lines from the last known position while waiting.
-            return PollPacing.delay(after: .rateLimited(retryAfter: retryAfter))
+            let delay = PollPacing.delay(after: .rateLimited(retryAfter: retryAfter))
+            notePoll("rate limited", problem: "Spotify 限制了请求频率，\(Int(delay)) 秒后重试。")
+            return delay
         case .signedOut:
             engine.observe(nil)
-            lastError = "需要登录 Spotify。"
+            notePoll("signed out", problem: "需要登录 Spotify。")
+            followTrack(nil)
             await refreshCard()
             return PollPacing.delay(after: .failed)
         case .failed:
+            notePoll("failed", problem: "无法从 Spotify 取得播放状态。")
             return PollPacing.delay(after: .failed)
         }
+    }
+
+    /// Logs what a poll came back with, and reports its problem, whenever that differs from the poll before.
+    private func notePoll(_ outcome: String, problem: String?) {
+        guard outcome != lastPollOutcome else { return }
+        lastPollOutcome = outcome
+        log.record("spotify: \(outcome)")
+        if let problem { report(problem) }
+    }
+
+    private func report(_ message: String) {
+        lastError = Problem(message: message, at: Date())
+        log.record("problem: \(message)")
     }
 
     /// Makes sure the engine holds, or is fetching, the 同步歌词 of the track now playing.
     private func followTrack(_ track: Track?) {
         if track?.id != currentTrackID {
             currentTrackID = track?.id
+            trackTitle = track.map { "\($0.name) – \($0.artists.joined(separator: ", "))" }
+            lyricsStatus = track == nil ? .noTrack : .looking
+            log.record("track: \(trackTitle ?? "none")")
             lyricsRetryAt = nil
             lyricsRetriesLeft = lyricsRetryLimit
             lyricsLookup?.cancel()
@@ -140,11 +188,16 @@ final class TripController: ObservableObject {
             self.lyricsLookup = nil
             switch answer {
             case .found(let lyrics):
+                self.lyricsStatus = .found
+                self.log.record("lyrics: found, \(lyrics.lines.count) lines")
                 self.engine.setLyrics(lyrics, forTrack: track.id)
                 await self.refreshCard()
             case .noSyncedLyrics:
-                break
+                self.lyricsStatus = .noSyncedLyrics
+                self.log.record("lyrics: none")
             case .failed:
+                self.lyricsStatus = .unavailable
+                self.log.record("lyrics: lookup failed")
                 guard self.lyricsRetriesLeft > 0 else { break }
                 self.lyricsRetriesLeft -= 1
                 self.lyricsRetryAt = Date().addingTimeInterval(self.lyricsRetryDelay)
@@ -161,6 +214,7 @@ final class TripController: ObservableObject {
         if frame.content != shownContent {
             shownContent = frame.content
             await presenter.show(frame.content)
+            log.recordCardUpdate()
             // The 行程 may have ended, or a newer refresh taken over, while the card was updating.
             guard inTrip, generation == refreshGeneration else { return }
         }
