@@ -154,3 +154,34 @@ private func record(duration: Double, synced: String? = "[00:01.00]la") -> Strin
     #expect(try LRCLIB.lyrics(fromSearchResults: Data(results.utf8), for: track)
         == SyncedLyrics(lines: [LyricLine(start: 3, text: "complete")]))
 }
+
+// MARK: - Finding lyrics when the names do not line up
+
+@Test func searchesByTitleWithoutTheVersionSuffixSpotifyAdds() {
+    let remaster = Track(id: "t4", name: "Sverige - Remastered 2011", artists: ["Kent"], album: "Box", duration: 182)
+    let featuring = Track(id: "t5", name: "Song (feat. Guest)", artists: ["Singer"], album: "Album", duration: 200)
+    let fullWidth = Track(id: "t6", name: "后来（电影主题曲）", artists: ["Rene Liu"], album: "我等你", duration: 341)
+
+    #expect(LRCLIB.searchURL(for: remaster).absoluteString
+        == "https://lrclib.net/api/search?track_name=Sverige&artist_name=Kent")
+    #expect(LRCLIB.searchURL(for: featuring).absoluteString
+        == "https://lrclib.net/api/search?track_name=Song&artist_name=Singer")
+    #expect(URLComponents(url: LRCLIB.searchURL(for: fullWidth), resolvingAgainstBaseURL: false)?
+        .queryItems?.first?.value == "后来")
+}
+
+@Test func keepsATitleThatIsNothingButItsSuffix() {
+    let odd = Track(id: "t7", name: "(Intro)", artists: ["Singer"], album: "Album", duration: 60)
+
+    #expect(URLComponents(url: LRCLIB.searchURL(for: odd), resolvingAgainstBaseURL: false)?
+        .queryItems?.first?.value == "(Intro)")
+}
+
+@Test func canSearchByTitleAloneForWhenTheArtistIsWrittenDifferently() {
+    // Spotify romanises some artist names ("Rene Liu") that the lyrics service stores natively.
+    let romanised = Track(id: "t8", name: "后来", artists: ["Rene Liu"], album: "我等你", duration: 341)
+
+    let items = URLComponents(url: LRCLIB.titleOnlySearchURL(for: romanised), resolvingAgainstBaseURL: false)?.queryItems
+
+    #expect(items == [URLQueryItem(name: "track_name", value: "后来")])
+}

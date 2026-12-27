@@ -67,15 +67,37 @@ public enum LRCLIB {
 
     /// The address that returns the single record matching the track exactly.
     public static func exactMatchURL(for track: Track) -> URL {
-        url(path: "/api/get", for: track, extra: [
+        url(path: "/api/get", [
+            URLQueryItem(name: "track_name", value: track.name),
+            URLQueryItem(name: "artist_name", value: track.artists.first ?? ""),
             URLQueryItem(name: "album_name", value: track.album),
             URLQueryItem(name: "duration", value: String(Int(track.duration.rounded()))),
         ])
     }
 
-    /// The address that searches by track and artist name, for when there is no exact match.
+    /// The address that searches by title and artist, for when there is no exact match.
     public static func searchURL(for track: Track) -> URL {
-        url(path: "/api/search", for: track, extra: [])
+        url(path: "/api/search", [
+            URLQueryItem(name: "track_name", value: searchTitle(for: track)),
+            URLQueryItem(name: "artist_name", value: track.artists.first ?? ""),
+        ])
+    }
+
+    /// The address that searches by title alone, for when the artist's name is written differently
+    /// (Spotify romanises some names the lyrics service stores natively). The length of the track
+    /// is then the only thing telling recordings apart.
+    public static func titleOnlySearchURL(for track: Track) -> URL {
+        url(path: "/api/search", [URLQueryItem(name: "track_name", value: searchTitle(for: track))])
+    }
+
+    /// The title without what Spotify appends to it: " - Remastered 2011", " (feat. X)", "（Live）".
+    private static func searchTitle(for track: Track) -> String {
+        var title = Substring(track.name)
+        for marker in [" - ", " (", "(", "（"] {
+            if let range = title.range(of: marker) { title = title[..<range.lowerBound] }
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? track.name : trimmed
     }
 
     /// 同步歌词 from one LRCLIB record, or nil when it has none or is for a different recording.
@@ -95,15 +117,12 @@ public enum LRCLIB {
         return lyrics.lines.isEmpty ? nil : lyrics
     }
 
-    private static func url(path: String, for track: Track, extra: [URLQueryItem]) -> URL {
+    private static func url(path: String, _ query: [URLQueryItem]) -> URL {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "lrclib.net"
         components.path = path
-        components.queryItems = [
-            URLQueryItem(name: "track_name", value: track.name),
-            URLQueryItem(name: "artist_name", value: track.artists.first ?? ""),
-        ] + extra
+        components.queryItems = query
         // URLComponents leaves "+" alone, but servers read it as a space in a query.
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url!

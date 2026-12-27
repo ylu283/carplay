@@ -20,19 +20,23 @@ struct LyricsSource {
         case .unreachable:
             return .failed
         }
-        // No exact record, or one without usable 同步歌词: look through the search results instead.
-        switch await get(LRCLIB.searchURL(for: track)) {
-        case .body(let data):
-            do {
-                return try LRCLIB.lyrics(fromSearchResults: data, for: track).map(Answer.found) ?? .noSyncedLyrics
-            } catch {
+        // No exact record, or one without usable 同步歌词: look through search results instead,
+        // first by title and artist, then by title alone.
+        for url in [LRCLIB.searchURL(for: track), LRCLIB.titleOnlySearchURL(for: track)] {
+            switch await get(url) {
+            case .body(let data):
+                do {
+                    if let lyrics = try LRCLIB.lyrics(fromSearchResults: data, for: track) { return .found(lyrics) }
+                } catch {
+                    return .failed
+                }
+            case .notFound, .refused:
+                break
+            case .unreachable:
                 return .failed
             }
-        case .notFound, .refused:
-            return .noSyncedLyrics
-        case .unreachable:
-            return .failed
         }
+        return .noSyncedLyrics
     }
 
     private enum Response {
