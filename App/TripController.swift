@@ -24,7 +24,10 @@ final class TripController: ObservableObject {
     private var currentTrackID: String?
     /// When a lookup that failed may be tried again.
     private var lyricsRetryAt: Date?
+    /// How many more times a failed lookup for the current track will be retried.
+    private var lyricsRetriesLeft = 0
     private let lyricsRetryDelay: TimeInterval = 20
+    private let lyricsRetryLimit = 3
     private var cardEndWatch: Task<Void, Never>?
     private var isStarting = false
     /// Identifies the latest `refreshCard` call, so an older one that was mid-flight stands down.
@@ -113,6 +116,7 @@ final class TripController: ObservableObject {
         if track?.id != currentTrackID {
             currentTrackID = track?.id
             lyricsRetryAt = nil
+            lyricsRetriesLeft = lyricsRetryLimit
             lyricsLookup?.cancel()
             lyricsLookup = nil
             // Show the 占位 rather than the previous track's lines while the new lyrics are fetched.
@@ -137,6 +141,8 @@ final class TripController: ObservableObject {
             case .noSyncedLyrics:
                 break
             case .failed:
+                guard self.lyricsRetriesLeft > 0 else { break }
+                self.lyricsRetriesLeft -= 1
                 self.lyricsRetryAt = Date().addingTimeInterval(self.lyricsRetryDelay)
             }
         }

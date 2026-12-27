@@ -5,27 +5,54 @@ public enum LRC {
     public static func parse(_ text: String) -> SyncedLyrics {
         var lines: [LyricLine] = []
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            var rest = Substring(rawLine).drop(while: \.isWhitespace)
+            var rest = rawLine.drop(while: isPadding)
             var starts: [TimeInterval] = []
             while rest.first == "[", let close = rest.firstIndex(of: "]") {
                 guard let start = seconds(rest[rest.index(after: rest.startIndex)..<close]) else { break }
                 starts.append(start)
-                rest = rest[rest.index(after: close)...]
+                rest = rest[rest.index(after: close)...].drop(while: isPadding)
             }
-            let lyric = rest.trimmingCharacters(in: .whitespaces)
+            guard !starts.isEmpty else { continue }
+            let lyric = withoutWordTimings(rest).trimmingCharacters(in: .whitespaces)
             lines += starts.map { LyricLine(start: $0, text: lyric) }
         }
         return SyncedLyrics(lines: lines)
     }
 
-    /// `mm:ss`, `mm:ss.xx` or `mm:ss.xxx` as seconds; nil for anything else (such as `ar:Name`).
+    /// Whitespace, or the byte order mark some files start with.
+    private static func isPadding(_ character: Character) -> Bool {
+        character.isWhitespace || character == "\u{FEFF}"
+    }
+
+    /// `mm:ss`, `mm:ss.xx`, `mm:ss.xxx` or `mm:ss:xx` as seconds; nil for anything else (such as `ar:Name`).
     private static func seconds(_ tag: Substring) -> TimeInterval? {
-        let parts = tag.split(separator: ":", omittingEmptySubsequences: false)
+        var parts = tag.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 3 {
+            // Some files write the fraction after a second colon.
+            parts = [parts[0], parts[1] + "." + parts[2]]
+        }
         guard parts.count == 2,
               parts[0].allSatisfy(\.isASCIIDigit), !parts[0].isEmpty, let minutes = Double(parts[0]),
               parts[1].allSatisfy({ $0.isASCIIDigit || $0 == "." }), let seconds = Double(parts[1])
         else { return nil }
         return minutes * 60 + seconds
+    }
+
+    /// Removes `<mm:ss.xx>` word-level time tags, which this app does not use.
+    private static func withoutWordTimings(_ text: Substring) -> String {
+        var result = ""
+        var rest = text
+        while let open = rest.firstIndex(of: "<") {
+            result += rest[..<open]
+            let afterOpen = rest.index(after: open)
+            if let close = rest[afterOpen...].firstIndex(of: ">"), seconds(rest[afterOpen..<close]) != nil {
+                rest = rest[rest.index(after: close)...]
+            } else {
+                result.append("<")
+                rest = rest[afterOpen...]
+            }
+        }
+        return result + rest
     }
 }
 
@@ -62,7 +89,7 @@ public enum LRCLIB {
     }
 
     private static func lyrics(from record: Record, for track: Track) -> SyncedLyrics? {
-        guard abs(record.duration - track.duration) <= durationTolerance,
+        guard let duration = record.duration, abs(duration - track.duration) <= durationTolerance,
               let synced = record.syncedLyrics else { return nil }
         let lyrics = LRC.parse(synced)
         return lyrics.lines.isEmpty ? nil : lyrics
@@ -77,11 +104,13 @@ public enum LRCLIB {
             URLQueryItem(name: "track_name", value: track.name),
             URLQueryItem(name: "artist_name", value: track.artists.first ?? ""),
         ] + extra
+        // URLComponents leaves "+" alone, but servers read it as a space in a query.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url!
     }
 
     private struct Record: Decodable {
-        let duration: Double
+        let duration: Double?
         let syncedLyrics: String?
     }
 }

@@ -15,9 +15,9 @@ struct LyricsSource {
         switch await get(LRCLIB.exactMatchURL(for: track)) {
         case .body(let data):
             if let lyrics = try? LRCLIB.lyrics(fromRecord: data, for: track) { return .found(lyrics) }
-        case .notFound:
+        case .notFound, .refused:
             break
-        case .failed:
+        case .unreachable:
             return .failed
         }
         // No exact record, or one without usable 同步歌词: look through the search results instead.
@@ -28,9 +28,9 @@ struct LyricsSource {
             } catch {
                 return .failed
             }
-        case .notFound:
+        case .notFound, .refused:
             return .noSyncedLyrics
-        case .failed:
+        case .unreachable:
             return .failed
         }
     }
@@ -38,7 +38,10 @@ struct LyricsSource {
     private enum Response {
         case body(Data)
         case notFound
-        case failed
+        /// The service answered but will not serve this request; asking again will not help.
+        case refused
+        /// No answer, or the service is in trouble; worth asking again later.
+        case unreachable
     }
 
     private func get(_ url: URL) async -> Response {
@@ -47,11 +50,12 @@ struct LyricsSource {
         // LRCLIB asks clients to identify themselves; this names the app and nothing about its user.
         request.setValue("LyricsCard/0.1", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let status = (response as? HTTPURLResponse)?.statusCode else { return .failed }
+              let status = (response as? HTTPURLResponse)?.statusCode else { return .unreachable }
         switch status {
         case 200: return .body(data)
         case 404: return .notFound
-        default: return .failed
+        case 429, 500...: return .unreachable
+        default: return .refused
         }
     }
 }

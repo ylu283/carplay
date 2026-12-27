@@ -52,10 +52,10 @@ import LyricsCore
 
 private let track = Track(id: "t1", name: "Song", artists: ["Singer", "Guest"], album: "Album", duration: 200)
 
-private func record(duration: Double, synced: String? = "[00:01.00]la", instrumental: Bool = false) -> String {
+private func record(duration: Double, synced: String? = "[00:01.00]la") -> String {
     let syncedJSON = synced.map { "\"\($0)\"" } ?? "null"
     return "{\"id\":1,\"trackName\":\"Song\",\"artistName\":\"Singer\",\"albumName\":\"Album\","
-        + "\"duration\":\(duration),\"instrumental\":\(instrumental),\"plainLyrics\":\"la\",\"syncedLyrics\":\(syncedJSON)}"
+        + "\"duration\":\(duration),\"instrumental\":false,\"plainLyrics\":\"la\",\"syncedLyrics\":\(syncedJSON)}"
 }
 
 @Test func acceptsLyricsWhoseLengthIsWithinTwoSecondsOfTheTrack() throws {
@@ -113,4 +113,44 @@ private func record(duration: Double, synced: String? = "[00:01.00]la", instrume
 
     engine.setLyrics(nil)
     #expect(engine.frame(at: t0 + 5).content.currentLine == .placeholder)
+}
+
+// MARK: - Found in review
+
+@Test func readsTimeTagsSeparatedBySpaces() {
+    #expect(LRC.parse("[00:10.00] [00:30.00] chorus").lines == [
+        LyricLine(start: 10, text: "chorus"),
+        LyricLine(start: 30, text: "chorus"),
+    ])
+}
+
+@Test func readsTheFirstLineOfAFileThatStartsWithAByteOrderMark() {
+    #expect(LRC.parse("\u{FEFF}[00:01.00]first").lines == [LyricLine(start: 1, text: "first")])
+}
+
+@Test func readsATimeTagThatUsesAColonBeforeTheFraction() {
+    #expect(LRC.parse("[00:12:34]line").lines == [LyricLine(start: 12.34, text: "line")])
+}
+
+@Test func dropsWordLevelTimeTagsFromTheText() {
+    #expect(LRC.parse("[00:05.00]<00:05.00>Look <00:05.40>at <00:05.80>the stars").lines
+        == [LyricLine(start: 5, text: "Look at the stars")])
+}
+
+@Test func encodesAPlusSignInNamesSoItIsNotReadAsASpace() {
+    let plus = Track(id: "t3", name: "1+1", artists: ["A+B"], album: "+", duration: 100)
+
+    #expect(LRCLIB.exactMatchURL(for: plus).absoluteString
+        == "https://lrclib.net/api/get?track_name=1%2B1&artist_name=A%2BB&album_name=%2B&duration=100")
+    #expect(LRCLIB.searchURL(for: plus).absoluteString
+        == "https://lrclib.net/api/search?track_name=1%2B1&artist_name=A%2BB")
+}
+
+@Test func skipsSearchResultsThatAreMissingDetails() throws {
+    let results = "[{\"id\":7,\"duration\":null,\"syncedLyrics\":\"[00:01.00]no length\"},"
+        + "{\"id\":8},"
+        + "\(record(duration: 200, synced: "[00:03.00]complete"))]"
+
+    #expect(try LRCLIB.lyrics(fromSearchResults: Data(results.utf8), for: track)
+        == SyncedLyrics(lines: [LyricLine(start: 3, text: "complete")]))
 }
