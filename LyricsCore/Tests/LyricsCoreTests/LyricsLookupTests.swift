@@ -1,0 +1,116 @@
+import Foundation
+import Testing
+import LyricsCore
+
+// MARK: - Reading a lyrics time axis
+
+@Test func readsTimedLinesInOrder() {
+    let lyrics = LRC.parse("""
+    [00:12.50]first line
+    [01:05.07] second line
+    """)
+
+    #expect(lyrics.lines == [
+        LyricLine(start: 12.5, text: "first line"),
+        LyricLine(start: 65.07, text: "second line"),
+    ])
+}
+
+@Test func repeatsALineForEachOfItsTimeTags() {
+    let lyrics = LRC.parse("[00:10.00][00:30.00]chorus\n[00:20.00]verse")
+
+    #expect(lyrics.lines == [
+        LyricLine(start: 10, text: "chorus"),
+        LyricLine(start: 20, text: "verse"),
+        LyricLine(start: 30, text: "chorus"),
+    ])
+}
+
+@Test func keepsTimedLinesThatHaveNoText() {
+    let lyrics = LRC.parse("[00:10.00]sung\n[00:14.00]\n[00:40.00]sung again")
+
+    #expect(lyrics.lines.map(\.text) == ["sung", "", "sung again"])
+}
+
+@Test func skipsLinesThatAreNotTimedLyrics() {
+    let lyrics = LRC.parse("""
+    [ar:Some Artist]
+    [length:03:35]
+    no time tag here
+    [xx:yy.zz]broken tag
+    [00:07]whole seconds
+    [02:03.456]milliseconds
+    """)
+
+    #expect(lyrics.lines == [
+        LyricLine(start: 7, text: "whole seconds"),
+        LyricLine(start: 123.456, text: "milliseconds"),
+    ])
+}
+
+// MARK: - Deciding whether found lyrics belong to the track
+
+private let track = Track(id: "t1", name: "Song", artists: ["Singer", "Guest"], album: "Album", duration: 200)
+
+private func record(duration: Double, synced: String? = "[00:01.00]la", instrumental: Bool = false) -> String {
+    let syncedJSON = synced.map { "\"\($0)\"" } ?? "null"
+    return "{\"id\":1,\"trackName\":\"Song\",\"artistName\":\"Singer\",\"albumName\":\"Album\","
+        + "\"duration\":\(duration),\"instrumental\":\(instrumental),\"plainLyrics\":\"la\",\"syncedLyrics\":\(syncedJSON)}"
+}
+
+@Test func acceptsLyricsWhoseLengthIsWithinTwoSecondsOfTheTrack() throws {
+    #expect(try LRCLIB.lyrics(fromRecord: Data(record(duration: 202).utf8), for: track)
+        == SyncedLyrics(lines: [LyricLine(start: 1, text: "la")]))
+    #expect(try LRCLIB.lyrics(fromRecord: Data(record(duration: 198).utf8), for: track) != nil)
+}
+
+@Test func rejectsLyricsWhoseLengthDiffersByMoreThanTwoSeconds() throws {
+    #expect(try LRCLIB.lyrics(fromRecord: Data(record(duration: 202.5).utf8), for: track) == nil)
+    #expect(try LRCLIB.lyrics(fromRecord: Data(record(duration: 197).utf8), for: track) == nil)
+}
+
+@Test func hasNoSyncedLyricsWhenTheRecordOnlyHasPlainText() throws {
+    #expect(try LRCLIB.lyrics(fromRecord: Data(record(duration: 200, synced: nil).utf8), for: track) == nil)
+}
+
+@Test func picksTheFirstSearchResultThatFitsTheTrack() throws {
+    let results = "[\(record(duration: 240, synced: "[00:01.00]live version")),"
+        + "\(record(duration: 200, synced: nil)),"
+        + "\(record(duration: 201, synced: "[00:02.00]studio version"))]"
+
+    #expect(try LRCLIB.lyrics(fromSearchResults: Data(results.utf8), for: track)
+        == SyncedLyrics(lines: [LyricLine(start: 2, text: "studio version")]))
+}
+
+// MARK: - Asking for lyrics
+
+@Test func asksForTheTrackByNameFirstArtistAlbumAndWholeSeconds() throws {
+    let odd = Track(id: "t2", name: "Tom & Jerry?", artists: ["A/B", "C"], album: "海阔天空", duration: 199.6)
+
+    let items = try #require(URLComponents(url: LRCLIB.exactMatchURL(for: odd), resolvingAgainstBaseURL: false)?.queryItems)
+
+    #expect(LRCLIB.exactMatchURL(for: odd).absoluteString.hasPrefix("https://lrclib.net/api/get?"))
+    #expect(items == [
+        URLQueryItem(name: "track_name", value: "Tom & Jerry?"),
+        URLQueryItem(name: "artist_name", value: "A/B"),
+        URLQueryItem(name: "album_name", value: "海阔天空"),
+        URLQueryItem(name: "duration", value: "200"),
+    ])
+}
+
+// MARK: - Engine with lyrics arriving later
+
+@Test func showsLyricsOnceTheyAreLoadedForTheTrack() {
+    let t0 = Date(timeIntervalSince1970: 2_000_000)
+    var engine = LyricsEngine()
+    engine.observe(PlaybackObservation(position: 0, isPlaying: true, observedAt: t0))
+    #expect(engine.frame(at: t0 + 5).content.currentLine == .placeholder)
+
+    engine.setLyrics(SyncedLyrics(lines: [LyricLine(start: 2, text: "hello"), LyricLine(start: 9, text: "again")]))
+
+    #expect(engine.frame(at: t0 + 5).content.currentLine == .lyric("hello"))
+    #expect(engine.frame(at: t0 + 5).nextChange == t0 + 9)
+
+    engine.setLyrics(nil)
+    #expect(engine.frame(at: t0 + 5).content.currentLine == .placeholder)
+}

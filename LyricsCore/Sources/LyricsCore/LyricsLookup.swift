@@ -1,0 +1,87 @@
+import Foundation
+
+/// Reads the LRC time-axis format: `[mm:ss.xx]text`, one or more time tags per line.
+public enum LRC {
+    public static func parse(_ text: String) -> SyncedLyrics {
+        var lines: [LyricLine] = []
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            var rest = Substring(rawLine).drop(while: \.isWhitespace)
+            var starts: [TimeInterval] = []
+            while rest.first == "[", let close = rest.firstIndex(of: "]") {
+                guard let start = seconds(rest[rest.index(after: rest.startIndex)..<close]) else { break }
+                starts.append(start)
+                rest = rest[rest.index(after: close)...]
+            }
+            let lyric = rest.trimmingCharacters(in: .whitespaces)
+            lines += starts.map { LyricLine(start: $0, text: lyric) }
+        }
+        return SyncedLyrics(lines: lines)
+    }
+
+    /// `mm:ss`, `mm:ss.xx` or `mm:ss.xxx` as seconds; nil for anything else (such as `ar:Name`).
+    private static func seconds(_ tag: Substring) -> TimeInterval? {
+        let parts = tag.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts[0].allSatisfy(\.isASCIIDigit), !parts[0].isEmpty, let minutes = Double(parts[0]),
+              parts[1].allSatisfy({ $0.isASCIIDigit || $0 == "." }), let seconds = Double(parts[1])
+        else { return nil }
+        return minutes * 60 + seconds
+    }
+}
+
+private extension Character {
+    var isASCIIDigit: Bool { isASCII && isNumber }
+}
+
+/// The LRCLIB lyrics service: how to ask it for a track and how to read its answers.
+public enum LRCLIB {
+    /// Lyrics whose length differs from the track's by more than this are for a different recording.
+    static let durationTolerance: TimeInterval = 2
+
+    /// The address that returns the single record matching the track exactly.
+    public static func exactMatchURL(for track: Track) -> URL {
+        url(path: "/api/get", for: track, extra: [
+            URLQueryItem(name: "album_name", value: track.album),
+            URLQueryItem(name: "duration", value: String(Int(track.duration.rounded()))),
+        ])
+    }
+
+    /// The address that searches by track and artist name, for when there is no exact match.
+    public static func searchURL(for track: Track) -> URL {
+        url(path: "/api/search", for: track, extra: [])
+    }
+
+    /// 同步歌词 from one LRCLIB record, or nil when it has none or is for a different recording.
+    public static func lyrics(fromRecord data: Data, for track: Track) throws -> SyncedLyrics? {
+        lyrics(from: try JSONDecoder().decode(Record.self, from: data), for: track)
+    }
+
+    /// 同步歌词 from the first search result that fits the track.
+    public static func lyrics(fromSearchResults data: Data, for track: Track) throws -> SyncedLyrics? {
+        try JSONDecoder().decode([Record].self, from: data).lazy.compactMap { lyrics(from: $0, for: track) }.first
+    }
+
+    private static func lyrics(from record: Record, for track: Track) -> SyncedLyrics? {
+        guard abs(record.duration - track.duration) <= durationTolerance,
+              let synced = record.syncedLyrics else { return nil }
+        let lyrics = LRC.parse(synced)
+        return lyrics.lines.isEmpty ? nil : lyrics
+    }
+
+    private static func url(path: String, for track: Track, extra: [URLQueryItem]) -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "lrclib.net"
+        components.path = path
+        components.queryItems = [
+            URLQueryItem(name: "track_name", value: track.name),
+            URLQueryItem(name: "artist_name", value: track.artists.first ?? ""),
+        ] + extra
+        return components.url!
+    }
+
+    private struct Record: Decodable {
+        let duration: Double
+        let syncedLyrics: String?
+    }
+}

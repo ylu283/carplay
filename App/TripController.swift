@@ -12,12 +12,19 @@ final class TripController: ObservableObject {
     let spotify = SpotifyAuth()
 
     private lazy var playbackSource = SpotifyPlaybackSource(auth: spotify)
+    private let lyricsSource = LyricsSource()
     private let presenter = CardPresenter()
     private let keepAlive = KeepAlive()
     private var engine = LyricsEngine()
     private var shownContent: CardContent?
     private var polling: Task<Void, Never>?
     private var lineChange: Task<Void, Never>?
+    private var lyricsLookup: Task<Void, Never>?
+    /// The track whose lyrics the engine holds or is waiting for.
+    private var currentTrackID: String?
+    /// When a lookup that failed may be tried again.
+    private var lyricsRetryAt: Date?
+    private let lyricsRetryDelay: TimeInterval = 20
     private var cardEndWatch: Task<Void, Never>?
     private var isStarting = false
     /// Identifies the latest `refreshCard` call, so an older one that was mid-flight stands down.
@@ -28,8 +35,9 @@ final class TripController: ObservableObject {
         isStarting = true
         defer { isStarting = false }
 
-        // Until real lyrics are wired in, every track shows the built-in sample.
-        engine = LyricsEngine(lyrics: SampleLyrics.song)
+        engine = LyricsEngine()
+        currentTrackID = nil
+        lyricsRetryAt = nil
         let content = engine.frame(at: Date()).content
         do {
             try await presenter.start(showing: content)
@@ -60,7 +68,8 @@ final class TripController: ObservableObject {
 
     func stop() async {
         inTrip = false
-        for task in [cardEndWatch, polling, lineChange] { task?.cancel() }
+        for task in [cardEndWatch, polling, lineChange, lyricsLookup] { task?.cancel() }
+        lyricsLookup = nil
         cardEndWatch = nil
         polling = nil
         lineChange = nil
@@ -83,6 +92,7 @@ final class TripController: ObservableObject {
                 PlaybackObservation(position: $0.position, isPlaying: $0.isPlaying, observedAt: measuredAt)
             })
             lastError = nil
+            followTrack(playback?.track)
             await refreshCard()
             return PollPacing.delay(after: .answered)
         case .rateLimited(let retryAfter):
@@ -95,6 +105,40 @@ final class TripController: ObservableObject {
             return PollPacing.delay(after: .failed)
         case .failed:
             return PollPacing.delay(after: .failed)
+        }
+    }
+
+    /// Makes sure the engine holds, or is fetching, the 同步歌词 of the track now playing.
+    private func followTrack(_ track: Track?) {
+        if track?.id != currentTrackID {
+            currentTrackID = track?.id
+            lyricsRetryAt = nil
+            lyricsLookup?.cancel()
+            lyricsLookup = nil
+            // Show the 占位 rather than the previous track's lines while the new lyrics are fetched.
+            engine.setLyrics(nil)
+            if let track { lookUpLyrics(for: track) }
+        } else if let track, let retryAt = lyricsRetryAt, retryAt <= Date(), lyricsLookup == nil {
+            lookUpLyrics(for: track)
+        }
+    }
+
+    private func lookUpLyrics(for track: Track) {
+        lyricsRetryAt = nil
+        lyricsLookup = Task { [weak self] in
+            guard let self else { return }
+            let answer = await self.lyricsSource.lyrics(for: track)
+            guard !Task.isCancelled, self.inTrip, self.currentTrackID == track.id else { return }
+            self.lyricsLookup = nil
+            switch answer {
+            case .found(let lyrics):
+                self.engine.setLyrics(lyrics)
+                await self.refreshCard()
+            case .noSyncedLyrics:
+                break
+            case .failed:
+                self.lyricsRetryAt = Date().addingTimeInterval(self.lyricsRetryDelay)
+            }
         }
     }
 

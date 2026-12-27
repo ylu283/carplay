@@ -67,6 +67,11 @@ public struct LyricsEngine: Sendable {
         self.observation = observation
     }
 
+    /// Sets the 同步歌词 of the track being played; nil when it has none (or none yet).
+    public mutating func setLyrics(_ lyrics: SyncedLyrics?) {
+        self.lyrics = lyrics
+    }
+
     /// Records where playback is now; nil when nothing is playing.
     public mutating func observe(_ observation: PlaybackObservation?) {
         self.observation = observation
