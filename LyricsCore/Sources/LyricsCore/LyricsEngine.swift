@@ -68,12 +68,17 @@ public struct LyricsEngine: Sendable {
     public struct Tuning: Sendable {
         /// 校准 happens when playback is further than this from where it was expected to be.
         public var calibrationThreshold: TimeInterval = 1
+        /// How long a line stays up before a long wait for the next one turns it into the 占位.
+        public var lineLinger: TimeInterval = 10
+        /// The wait must still have this long to run at that point; shorter waits keep the line up.
+        public var interludeLeadTime: TimeInterval = 10
 
         public init() {}
     }
 
     private let tuning: Tuning
-    private var lyrics: SyncedLyrics?
+    /// What the card shows over the course of the track whose 同步歌词 the engine holds.
+    private var timeline: [Stretch] = []
     private var lyricsTrackID: String?
     private var observation: PlaybackObservation?
 
@@ -83,7 +88,7 @@ public struct LyricsEngine: Sendable {
 
     /// Supplies the 同步歌词 of a track; nil when it has none. They are shown only while that track plays.
     public mutating func setLyrics(_ lyrics: SyncedLyrics?, forTrack trackID: String) {
-        self.lyrics = lyrics
+        timeline = lyrics.map(timeline(for:)) ?? []
         lyricsTrackID = trackID
     }
 
@@ -106,22 +111,56 @@ public struct LyricsEngine: Sendable {
                 content: CardContent(currentLine: .placeholder, nextLine: nil, isDimmed: true), nextChange: nil)
         }
         let isDimmed = !observation.isPlaying
-        guard let lines = lyrics?.lines, let trackID = observation.trackID, trackID == lyricsTrackID else {
+        guard let trackID = observation.trackID, trackID == lyricsTrackID,
+              let current = timeline.lastIndex(where: { $0.start <= observation.position(at: now) })
+        else {
             return CardFrame(
                 content: CardContent(currentLine: .placeholder, nextLine: nil, isDimmed: isDimmed), nextChange: nil)
         }
-        let position = observation.position(at: now)
-        // Index of the 当前行; nil while playback is still before the first line.
-        let current = lines.lastIndex { $0.start <= position }
-        let next = current.map { $0 + 1 } ?? 0
-        let hasNext = next < lines.count
+        let following = current + 1 < timeline.count ? timeline[current + 1] : nil
         return CardFrame(
             content: CardContent(
-                currentLine: current.map { .lyric(lines[$0].text) } ?? .placeholder,
-                nextLine: hasNext ? .lyric(lines[next].text) : nil,
+                currentLine: timeline[current].currentLine, nextLine: timeline[current].nextLine,
                 isDimmed: isDimmed),
-            nextChange: hasNext && observation.isPlaying
-                ? observation.observedAt + (lines[next].start - observation.position)
+            nextChange: observation.isPlaying
+                ? following.map { observation.observedAt + ($0.start - observation.position) }
                 : nil)
+    }
+
+    /// A span of the track during which the card shows the same thing.
+    private struct Stretch: Sendable {
+        let start: TimeInterval
+        let currentLine: CardLine
+        let nextLine: CardLine?
+    }
+
+    /// Lays out the 占位 rules over a track: before the first line, during interludes (an empty line,
+    /// or a long wait for the next line) and once the last line has had its time.
+    private func timeline(for lyrics: SyncedLyrics) -> [Stretch] {
+        let lines = lyrics.lines
+        guard !lines.isEmpty else { return [] }
+        /// The next line that will be sung after `index`, skipping interludes.
+        func lineSung(after index: Int) -> CardLine? {
+            lines[(index + 1)...].first { !$0.text.isEmpty }.map { .lyric($0.text) }
+        }
+        var timeline = [Stretch(start: -.infinity, currentLine: .placeholder, nextLine: lineSung(after: -1))]
+        func add(_ stretch: Stretch) {
+            if stretch.currentLine != timeline.last?.currentLine || stretch.nextLine != timeline.last?.nextLine {
+                timeline.append(stretch)
+            }
+        }
+        for (index, line) in lines.enumerated() {
+            let nextLine = lineSung(after: index)
+            guard !line.text.isEmpty else {
+                add(Stretch(start: line.start, currentLine: .placeholder, nextLine: nextLine))
+                continue
+            }
+            add(Stretch(start: line.start, currentLine: .lyric(line.text), nextLine: nextLine))
+            let nextStart = index + 1 < lines.count ? lines[index + 1].start : .infinity
+            if nextStart - line.start >= tuning.lineLinger + tuning.interludeLeadTime {
+                add(Stretch(start: line.start + tuning.lineLinger, currentLine: .placeholder, nextLine: nextLine))
+            }
+        }
+        return timeline
     }
 }

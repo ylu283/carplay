@@ -58,12 +58,11 @@ private func playback(
     #expect(frame.nextChange == t0 + 10)
 }
 
-@Test func staysOnTheLastLineWithNoNextLine() {
-    let frame = engine().frame(at: t0 + 45)
+@Test func showsTheLastLineWithNoNextLine() {
+    let frame = engine().frame(at: t0 + 21)
 
     #expect(frame.content.currentLine == .lyric("third"))
     #expect(frame.content.nextLine == nil)
-    #expect(frame.nextChange == nil)
 }
 
 @Test func followsPlaybackObservedMidSong() {
@@ -240,4 +239,105 @@ private func playback(
     engine.observe(nil)
 
     #expect(engine.frame(at: t0 + 11).content.isDimmed)
+}
+
+// MARK: - 占位
+
+/// An engine following the given lines from the top at `t0`.
+private func engine(
+    playing lines: [LyricLine], tuning: LyricsEngine.Tuning = LyricsEngine.Tuning()
+) -> LyricsEngine {
+    var engine = LyricsEngine(tuning: tuning)
+    engine.observe(playback(at: 0, observedAt: t0))
+    engine.setLyrics(SyncedLyrics(lines: lines), forTrack: "song")
+    return engine
+}
+
+@Test func showsThePlaceholderAfterTheLastLineHasBeenUpForTenSeconds() {
+    // The last line starts at 20 s.
+    #expect(engine().frame(at: t0 + 21).nextChange == t0 + 30)
+    #expect(engine().frame(at: t0 + 29.9).content.currentLine == .lyric("third"))
+
+    let ended = engine().frame(at: t0 + 30)
+    #expect(ended.content.currentLine == .placeholder)
+    #expect(ended.content.nextLine == nil)
+    #expect(ended.nextChange == nil)
+    #expect(engine().frame(at: t0 + 500).content.currentLine == .placeholder)
+}
+
+@Test func showsThePlaceholderDuringAnInterludeMarkedByAnEmptyLine() {
+    let engine = engine(playing: [
+        LyricLine(start: 10, text: "before"),
+        LyricLine(start: 14, text: ""),
+        LyricLine(start: 18, text: "after"),
+    ])
+
+    // The 下一行 skips the interlude: it is the next thing to be sung.
+    #expect(engine.frame(at: t0 + 11).content.nextLine == .lyric("after"))
+    #expect(engine.frame(at: t0 + 11).nextChange == t0 + 14)
+
+    let interlude = engine.frame(at: t0 + 15)
+    #expect(interlude.content.currentLine == .placeholder)
+    #expect(interlude.content.nextLine == .lyric("after"))
+    #expect(interlude.nextChange == t0 + 18)
+    #expect(engine.frame(at: t0 + 18).content.currentLine == .lyric("after"))
+}
+
+@Test func showsOnlyThePlaceholderAfterATrailingEmptyLine() {
+    let engine = engine(playing: [LyricLine(start: 10, text: "only"), LyricLine(start: 14, text: "")])
+
+    #expect(engine.frame(at: t0 + 11).content.nextLine == nil)
+    let frame = engine.frame(at: t0 + 14)
+    #expect(frame.content.currentLine == .placeholder)
+    #expect(frame.content.nextLine == nil)
+    #expect(frame.nextChange == nil)
+}
+
+@Test func replacesALineWithThePlaceholderWhenTheNextOneIsFarOff() {
+    // 20 s between the lines: ten showing the line, then at least ten more to wait.
+    let engine = engine(playing: [LyricLine(start: 10, text: "before"), LyricLine(start: 30, text: "after")])
+
+    #expect(engine.frame(at: t0 + 19.9).content.currentLine == .lyric("before"))
+    #expect(engine.frame(at: t0 + 19.9).nextChange == t0 + 20)
+
+    let gap = engine.frame(at: t0 + 20)
+    #expect(gap.content.currentLine == .placeholder)
+    #expect(gap.content.nextLine == .lyric("after"))
+    #expect(gap.nextChange == t0 + 30)
+
+    // It does not come back as the next line approaches.
+    #expect(engine.frame(at: t0 + 25).content.currentLine == .placeholder)
+    #expect(engine.frame(at: t0 + 30).content.currentLine == .lyric("after"))
+}
+
+@Test func keepsALineUpWhenTheNextOneIsJustUnderTheLongGap() {
+    let engine = engine(playing: [LyricLine(start: 10, text: "before"), LyricLine(start: 29.9, text: "after")])
+
+    #expect(engine.frame(at: t0 + 20).content.currentLine == .lyric("before"))
+    #expect(engine.frame(at: t0 + 29).content.currentLine == .lyric("before"))
+    #expect(engine.frame(at: t0 + 11).nextChange == t0 + 29.9)
+}
+
+@Test func usesTheInterludeThresholdsItIsGiven() {
+    var tuning = LyricsEngine.Tuning()
+    tuning.lineLinger = 4
+    tuning.interludeLeadTime = 3
+    let lines = [LyricLine(start: 10, text: "before"), LyricLine(start: 17, text: "after")]
+
+    // A 7 s gap is long under these thresholds, and not under the defaults.
+    #expect(engine(playing: lines, tuning: tuning).frame(at: t0 + 14).content.currentLine == .placeholder)
+    #expect(engine(playing: lines).frame(at: t0 + 14).content.currentLine == .lyric("before"))
+}
+
+@Test func showsThePlaceholderForSomethingThatIsNotMusic() {
+    var engine = engine()
+
+    // A podcast or advert: Spotify reports playback but no track.
+    engine.observe(playback(at: 11, observedAt: t0 + 12, track: nil))
+
+    let frame = engine.frame(at: t0 + 12)
+    #expect(frame.content.currentLine == .placeholder)
+    #expect(frame.content.nextLine == nil)
+    #expect(!frame.content.isDimmed)
+    #expect(frame.nextChange == nil)
 }
