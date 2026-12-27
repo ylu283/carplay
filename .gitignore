@@ -22,3 +22,6 @@ PROTOTYPE-results.env
 .env.*
 *.xcconfig.local
 Secrets.swift
+build/
+.build/
+.swiftpm/
