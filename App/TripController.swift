@@ -90,9 +90,10 @@ final class TripController: ObservableObject {
     private func pollPlayback() async -> TimeInterval {
         switch await playbackSource.fetch() {
         case .playback(let playback, let measuredAt):
-            // 校准: the engine re-locates the 当前行 from wherever playback really is.
+            // 校准: the engine re-locates the 当前行 when this differs from what it expected.
             engine.observe(playback.map {
-                PlaybackObservation(position: $0.position, isPlaying: $0.isPlaying, observedAt: measuredAt)
+                PlaybackObservation(
+                    trackID: $0.track?.id, position: $0.position, isPlaying: $0.isPlaying, observedAt: measuredAt)
             })
             lastError = nil
             followTrack(playback?.track)
@@ -119,8 +120,7 @@ final class TripController: ObservableObject {
             lyricsRetriesLeft = lyricsRetryLimit
             lyricsLookup?.cancel()
             lyricsLookup = nil
-            // Show the 占位 rather than the previous track's lines while the new lyrics are fetched.
-            engine.setLyrics(nil)
+            // Until its lyrics arrive the engine shows the 占位, not the previous track's lines.
             if let track { lookUpLyrics(for: track) }
         } else if let track, let retryAt = lyricsRetryAt, retryAt <= Date(), lyricsLookup == nil {
             lookUpLyrics(for: track)
@@ -136,7 +136,7 @@ final class TripController: ObservableObject {
             self.lyricsLookup = nil
             switch answer {
             case .found(let lyrics):
-                self.engine.setLyrics(lyrics)
+                self.engine.setLyrics(lyrics, forTrack: track.id)
                 await self.refreshCard()
             case .noSyncedLyrics:
                 break

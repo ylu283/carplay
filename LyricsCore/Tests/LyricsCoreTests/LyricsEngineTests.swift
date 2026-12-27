@@ -12,7 +12,21 @@ private let song = SyncedLyrics(lines: [
 /// Playback that was at position 0 when the clock read `t0`.
 private let t0 = Date(timeIntervalSince1970: 1_000_000)
 private func engine() -> LyricsEngine {
-    LyricsEngine(lyrics: song, observation: PlaybackObservation(position: 0, observedAt: t0))
+    engine(observing: playback(at: 0, observedAt: t0))
+}
+
+private func engine(observing observation: PlaybackObservation) -> LyricsEngine {
+    var engine = LyricsEngine()
+    engine.observe(observation)
+    engine.setLyrics(song, forTrack: "song")
+    return engine
+}
+
+/// An observation of the track the test song belongs to.
+private func playback(
+    at position: TimeInterval, isPlaying: Bool = true, observedAt: Date, track: String? = "song"
+) -> PlaybackObservation {
+    PlaybackObservation(trackID: track, position: position, isPlaying: isPlaying, observedAt: observedAt)
 }
 
 @Test func showsTheLineBeingSungAndTheOneAfterIt() {
@@ -53,7 +67,7 @@ private func engine() -> LyricsEngine {
 }
 
 @Test func followsPlaybackObservedMidSong() {
-    let midSong = LyricsEngine(lyrics: song, observation: PlaybackObservation(position: 13, observedAt: t0))
+    let midSong = engine(observing: playback(at: 13, observedAt: t0))
 
     let frame = midSong.frame(at: t0 + 2)
 
@@ -67,7 +81,7 @@ private func engine() -> LyricsEngine {
     var engine = engine()
 
     // Twelve seconds in, Spotify reports the listener has jumped ahead to 0:15.
-    engine.observe(PlaybackObservation(position: 15, isPlaying: true, observedAt: t0 + 12))
+    engine.observe(playback(at: 15, isPlaying: true, observedAt: t0 + 12))
 
     let frame = engine.frame(at: t0 + 13)
     #expect(frame.content.currentLine == .lyric("second"))
@@ -76,7 +90,7 @@ private func engine() -> LyricsEngine {
 
 @Test func holdsItsPlaceWhilePlaybackIsPaused() {
     var engine = engine()
-    engine.observe(PlaybackObservation(position: 11, isPlaying: false, observedAt: t0 + 11))
+    engine.observe(playback(at: 11, isPlaying: false, observedAt: t0 + 11))
 
     let frame = engine.frame(at: t0 + 60)
 
@@ -96,24 +110,134 @@ private func engine() -> LyricsEngine {
 }
 
 @Test func tracksASequenceOfObservationsThroughSeekPauseAndResume() {
-    var engine = LyricsEngine(lyrics: song)
+    var engine = LyricsEngine()
+    engine.setLyrics(song, forTrack: "song")
     #expect(engine.frame(at: t0).content.currentLine == .placeholder)
 
     // Playing from the top.
-    engine.observe(PlaybackObservation(position: 0, isPlaying: true, observedAt: t0))
+    engine.observe(playback(at: 0, isPlaying: true, observedAt: t0))
     #expect(engine.frame(at: t0 + 10.5).content.currentLine == .lyric("first"))
 
     // Five seconds later Spotify reports 0:21: the listener dragged forward.
-    engine.observe(PlaybackObservation(position: 21, isPlaying: true, observedAt: t0 + 15))
+    engine.observe(playback(at: 21, isPlaying: true, observedAt: t0 + 15))
     #expect(engine.frame(at: t0 + 15).content.currentLine == .lyric("third"))
 
     // Dragged back to 0:12, then paused there.
-    engine.observe(PlaybackObservation(position: 12, isPlaying: false, observedAt: t0 + 20))
+    engine.observe(playback(at: 12, isPlaying: false, observedAt: t0 + 20))
     #expect(engine.frame(at: t0 + 300).content.currentLine == .lyric("first"))
 
     // Resumed five minutes later from the same spot.
-    engine.observe(PlaybackObservation(position: 12, isPlaying: true, observedAt: t0 + 320))
+    engine.observe(playback(at: 12, isPlaying: true, observedAt: t0 + 320))
     #expect(engine.frame(at: t0 + 321).content.currentLine == .lyric("first"))
     #expect(engine.frame(at: t0 + 322).content.currentLine == .lyric("second"))
     #expect(engine.frame(at: t0 + 322).nextChange == t0 + 328)
+}
+
+// MARK: - 校准
+
+@Test func dimsAndHoldsTheCurrentLineWhilePaused() {
+    var engine = engine()
+    engine.observe(playback(at: 15, isPlaying: false, observedAt: t0 + 15))
+
+    // Still paused an hour later: same line, still dimmed, nothing scheduled.
+    let frame = engine.frame(at: t0 + 3600)
+
+    #expect(frame.content.currentLine == .lyric("second"))
+    #expect(frame.content.nextLine == .lyric("third"))
+    #expect(frame.content.isDimmed)
+    #expect(frame.nextChange == nil)
+}
+
+@Test func isNotDimmedWhilePlaying() {
+    #expect(!engine().frame(at: t0 + 11).content.isDimmed)
+}
+
+@Test func restoresBrightnessAndCarriesOnAfterResuming() {
+    var engine = engine()
+    engine.observe(playback(at: 15, isPlaying: false, observedAt: t0 + 15))
+    engine.observe(playback(at: 15, isPlaying: true, observedAt: t0 + 600))
+
+    let resumed = engine.frame(at: t0 + 601)
+    #expect(resumed.content.currentLine == .lyric("second"))
+    #expect(!resumed.content.isDimmed)
+    #expect(resumed.nextChange == t0 + 605)
+    #expect(engine.frame(at: t0 + 605).content.currentLine == .lyric("third"))
+}
+
+@Test func dropsThePreviousTracksLyricsAsSoonAsTheTrackChanges() {
+    var engine = engine()
+
+    engine.observe(playback(at: 11, observedAt: t0 + 12, track: "other"))
+
+    let frame = engine.frame(at: t0 + 12)
+    #expect(frame.content.currentLine == .placeholder)
+    #expect(frame.content.nextLine == nil)
+}
+
+@Test func showsTheNewTracksLyricsOnceTheyArrive() {
+    var engine = engine()
+    engine.observe(playback(at: 1, observedAt: t0 + 12, track: "other"))
+
+    // The lookup answers three seconds later, by which time the new track is 4 s in.
+    engine.setLyrics(SyncedLyrics(lines: [
+        LyricLine(start: 2, text: "other first"),
+        LyricLine(start: 6, text: "other second"),
+    ]), forTrack: "other")
+
+    let frame = engine.frame(at: t0 + 15)
+    #expect(frame.content.currentLine == .lyric("other first"))
+    #expect(frame.content.nextLine == .lyric("other second"))
+    #expect(frame.nextChange == t0 + 17)
+}
+
+@Test func ignoresLyricsThatArriveForATrackNoLongerPlaying() {
+    var engine = engine()
+    engine.observe(playback(at: 11, observedAt: t0 + 12, track: "other"))
+
+    engine.setLyrics(song, forTrack: "song")
+
+    #expect(engine.frame(at: t0 + 12).content.currentLine == .placeholder)
+}
+
+@Test func relocatesTheCurrentLineWhenPlaybackIsMoreThanASecondFromWhereItWasExpected() {
+    var engine = engine()
+
+    // Expected 0:12 at t0 + 12; Spotify says 0:13.5.
+    engine.observe(playback(at: 13.5, observedAt: t0 + 12))
+
+    #expect(engine.frame(at: t0 + 12).nextChange == t0 + 12.5)
+    #expect(engine.frame(at: t0 + 12.5).content.currentLine == .lyric("second"))
+}
+
+@Test func doesNotJitterWhenPlaybackIsWithinASecondOfWhereItWasExpected() {
+    var engine = engine()
+
+    // Polls that come back a little early and a little late: measurement noise, not a seek.
+    engine.observe(playback(at: 12.6, observedAt: t0 + 12))
+    #expect(engine.frame(at: t0 + 12).nextChange == t0 + 14)
+    engine.observe(playback(at: 12.2, observedAt: t0 + 13))
+    #expect(engine.frame(at: t0 + 13).nextChange == t0 + 14)
+    #expect(engine.frame(at: t0 + 13.5).content.currentLine == .lyric("first"))
+}
+
+@Test func keepsAdvancingOnLocalTimeWhileNoObservationsArrive() {
+    var engine = engine()
+    engine.observe(playback(at: 5, observedAt: t0 + 5))
+
+    // The network drops: no further observations. Lines still change on time.
+    #expect(engine.frame(at: t0 + 9).content.currentLine == .placeholder)
+    #expect(engine.frame(at: t0 + 10).content.currentLine == .lyric("first"))
+    #expect(engine.frame(at: t0 + 14).content.currentLine == .lyric("second"))
+    #expect(engine.frame(at: t0 + 20).content.currentLine == .lyric("third"))
+
+    // Back online after the listener skipped back during the outage.
+    engine.observe(playback(at: 10, observedAt: t0 + 25))
+    #expect(engine.frame(at: t0 + 25).content.currentLine == .lyric("first"))
+}
+
+@Test func dimsThePlaceholderWhenNothingIsPlaying() {
+    var engine = engine()
+    engine.observe(nil)
+
+    #expect(engine.frame(at: t0 + 11).content.isDimmed)
 }

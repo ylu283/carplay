@@ -103,15 +103,15 @@ private func record(duration: Double, synced: String? = "[00:01.00]la") -> Strin
 @Test func showsLyricsOnceTheyAreLoadedForTheTrack() {
     let t0 = Date(timeIntervalSince1970: 2_000_000)
     var engine = LyricsEngine()
-    engine.observe(PlaybackObservation(position: 0, isPlaying: true, observedAt: t0))
+    engine.observe(PlaybackObservation(trackID: "t", position: 0, isPlaying: true, observedAt: t0))
     #expect(engine.frame(at: t0 + 5).content.currentLine == .placeholder)
 
-    engine.setLyrics(SyncedLyrics(lines: [LyricLine(start: 2, text: "hello"), LyricLine(start: 9, text: "again")]))
+    engine.setLyrics(SyncedLyrics(lines: [LyricLine(start: 2, text: "hello"), LyricLine(start: 9, text: "again")]), forTrack: "t")
 
     #expect(engine.frame(at: t0 + 5).content.currentLine == .lyric("hello"))
     #expect(engine.frame(at: t0 + 5).nextChange == t0 + 9)
 
-    engine.setLyrics(nil)
+    engine.setLyrics(nil, forTrack: "t")
     #expect(engine.frame(at: t0 + 5).content.currentLine == .placeholder)
 }
 

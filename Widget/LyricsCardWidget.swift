@@ -31,7 +31,8 @@ struct LyricsCardLiveActivity: Widget {
     }
 }
 
-/// 当前行 on up to two lines, 下一行 on one, nothing else. Sizes were settled on the car screen.
+/// 当前行 on up to two lines, 下一行 on one, nothing else; dimmed while paused.
+/// Sizes were settled on the car screen.
 struct LyricsCardView: View {
     @Environment(\.activityFamily) private var family
     let state: LyricsCardAttributes.ContentState
@@ -50,6 +51,7 @@ struct LyricsCardView: View {
                 .minimumScaleFactor(0.7)
                 .truncationMode(.tail)
         }
+        .opacity(state.isDimmed ? 0.4 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(family == .small ? 6 : 14)
     }

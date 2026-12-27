@@ -37,7 +37,8 @@ final class CardPresenter {
         ActivityContent(
             state: LyricsCardAttributes.ContentState(
                 currentLine: text(for: content.currentLine),
-                nextLine: content.nextLine.map(text(for:)) ?? ""),
+                nextLine: content.nextLine.map(text(for:)) ?? "",
+                isDimmed: content.isDimmed),
             staleDate: nil)
     }
 

@@ -20,13 +20,16 @@ public struct SyncedLyrics: Equatable, Sendable {
     }
 }
 
-/// Where playback was at a known moment, and whether it was moving.
+/// Which track was playing, where in it, and whether it was moving, at a known moment.
 public struct PlaybackObservation: Equatable, Sendable {
+    /// The track being played; nil for anything that is not music (podcast, advert).
+    public let trackID: String?
     public let position: TimeInterval
     public let isPlaying: Bool
     public let observedAt: Date
 
-    public init(position: TimeInterval, isPlaying: Bool = true, observedAt: Date) {
+    public init(trackID: String?, position: TimeInterval, isPlaying: Bool = true, observedAt: Date) {
+        self.trackID = trackID
         self.position = position
         self.isPlaying = isPlaying
         self.observedAt = observedAt
@@ -48,6 +51,8 @@ public enum CardLine: Equatable, Sendable {
 public struct CardContent: Equatable, Sendable {
     public let currentLine: CardLine
     public let nextLine: CardLine?
+    /// True while playback is not moving (paused, or nothing playing).
+    public let isDimmed: Bool
 }
 
 /// The card content for a moment in time.
@@ -57,29 +62,53 @@ public struct CardFrame: Equatable, Sendable {
     public let nextChange: Date?
 }
 
-/// Decides what the 歌词卡片 shows from 同步歌词 and the observed playback position.
+/// Decides what the 歌词卡片 shows from 同步歌词 and the observed 播放状态.
 public struct LyricsEngine: Sendable {
+    /// The adjustable thresholds, all in seconds.
+    public struct Tuning: Sendable {
+        /// 校准 happens when playback is further than this from where it was expected to be.
+        public var calibrationThreshold: TimeInterval = 1
+
+        public init() {}
+    }
+
+    private let tuning: Tuning
     private var lyrics: SyncedLyrics?
+    private var lyricsTrackID: String?
     private var observation: PlaybackObservation?
 
-    public init(lyrics: SyncedLyrics? = nil, observation: PlaybackObservation? = nil) {
-        self.lyrics = lyrics
-        self.observation = observation
+    public init(tuning: Tuning = Tuning()) {
+        self.tuning = tuning
     }
 
-    /// Sets the 同步歌词 of the track being played; nil when it has none (or none yet).
-    public mutating func setLyrics(_ lyrics: SyncedLyrics?) {
+    /// Supplies the 同步歌词 of a track; nil when it has none. They are shown only while that track plays.
+    public mutating func setLyrics(_ lyrics: SyncedLyrics?, forTrack trackID: String) {
         self.lyrics = lyrics
+        lyricsTrackID = trackID
     }
 
-    /// Records where playback is now; nil when nothing is playing.
-    public mutating func observe(_ observation: PlaybackObservation?) {
-        self.observation = observation
+    /// Records the latest 播放状态; nil when nothing is playing.
+    ///
+    /// 校准: a different track, a pause or resume, or a position further from the expected one than
+    /// the threshold re-locates the 当前行. Anything smaller is measurement noise and changes nothing.
+    public mutating func observe(_ new: PlaybackObservation?) {
+        if let new, let expected = observation,
+           new.trackID == expected.trackID, new.isPlaying == expected.isPlaying,
+           abs(new.position - expected.position(at: new.observedAt)) <= tuning.calibrationThreshold {
+            return
+        }
+        observation = new
     }
 
     public func frame(at now: Date) -> CardFrame {
-        guard let lines = lyrics?.lines, let observation else {
-            return CardFrame(content: CardContent(currentLine: .placeholder, nextLine: nil), nextChange: nil)
+        guard let observation else {
+            return CardFrame(
+                content: CardContent(currentLine: .placeholder, nextLine: nil, isDimmed: true), nextChange: nil)
+        }
+        let isDimmed = !observation.isPlaying
+        guard let lines = lyrics?.lines, let trackID = observation.trackID, trackID == lyricsTrackID else {
+            return CardFrame(
+                content: CardContent(currentLine: .placeholder, nextLine: nil, isDimmed: isDimmed), nextChange: nil)
         }
         let position = observation.position(at: now)
         // Index of the 当前行; nil while playback is still before the first line.
@@ -89,7 +118,8 @@ public struct LyricsEngine: Sendable {
         return CardFrame(
             content: CardContent(
                 currentLine: current.map { .lyric(lines[$0].text) } ?? .placeholder,
-                nextLine: hasNext ? .lyric(lines[next].text) : nil),
+                nextLine: hasNext ? .lyric(lines[next].text) : nil,
+                isDimmed: isDimmed),
             nextChange: hasNext && observation.isPlaying
                 ? observation.observedAt + (lines[next].start - observation.position)
                 : nil)
