@@ -13,6 +13,9 @@ final class TripController: ObservableObject {
 
     private lazy var playbackSource = SpotifyPlaybackSource(auth: spotify)
     private let lyricsSource = LyricsSource()
+    /// Lyrics already looked up, kept in the app's own storage on the phone.
+    private let lyricsLibrary = LyricsLibrary(
+        directory: URL.applicationSupportDirectory.appendingPathComponent("Lyrics", isDirectory: true))
     private let presenter = CardPresenter()
     private let keepAlive = KeepAlive()
     private var engine = LyricsEngine()
@@ -131,7 +134,8 @@ final class TripController: ObservableObject {
         lyricsRetryAt = nil
         lyricsLookup = Task { [weak self] in
             guard let self else { return }
-            let answer = await self.lyricsSource.lyrics(for: track)
+            let source = self.lyricsSource
+            let answer = await self.lyricsLibrary.lyrics(for: track, now: Date()) { await source.lyrics(for: $0) }
             guard !Task.isCancelled, self.inTrip, self.currentTrackID == track.id else { return }
             self.lyricsLookup = nil
             switch answer {

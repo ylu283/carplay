@@ -1,7 +1,7 @@
 import Foundation
 
 /// One line of 同步歌词: its text and the playback position at which it starts.
-public struct LyricLine: Equatable, Sendable {
+public struct LyricLine: Equatable, Sendable, Codable {
     public let start: TimeInterval
     public let text: String
 

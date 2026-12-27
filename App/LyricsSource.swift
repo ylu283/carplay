@@ -3,15 +3,7 @@ import LyricsCore
 
 /// Finds 同步歌词 for a track on LRCLIB.
 struct LyricsSource {
-    enum Answer {
-        case found(SyncedLyrics)
-        /// The service answered and has no 同步歌词 that fit this track.
-        case noSyncedLyrics
-        /// The service could not be reached or misbehaved; worth asking again later.
-        case failed
-    }
-
-    func lyrics(for track: Track) async -> Answer {
+    func lyrics(for track: Track) async -> LyricsAnswer {
         switch await get(LRCLIB.exactMatchURL(for: track)) {
         case .body(let data):
             if let lyrics = try? LRCLIB.lyrics(fromRecord: data, for: track) { return .found(lyrics) }
