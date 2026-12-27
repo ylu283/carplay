@@ -91,7 +91,8 @@ public enum PollPacing {
         case rateLimited(retryAfter: TimeInterval?)
     }
 
-    static let interval: TimeInterval = 5
+    /// Also the longest a pause, seek or track change can go unnoticed.
+    static let interval: TimeInterval = 2
     static let rateLimitFallback: TimeInterval = 30
 
     public static func delay(after outcome: Outcome) -> TimeInterval {

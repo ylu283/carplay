@@ -368,3 +368,52 @@ private func engine(
     #expect(!frame.content.isDimmed)
     #expect(frame.nextChange == nil)
 }
+
+// MARK: - Nothing playing
+
+@Test func keepsThePausedLineWhenSpotifyThenReportsNothingPlaying() {
+    var engine = engine()
+    engine.observe(playback(at: 15, isPlaying: false, observedAt: t0 + 15))
+
+    // A few seconds into a pause Spotify stops reporting the track at all.
+    engine.observeNothingPlaying(at: t0 + 21)
+
+    let frame = engine.frame(at: t0 + 600)
+    #expect(frame.content.currentLine == .lyric("second"))
+    #expect(frame.content.nextLine == .lyric("third"))
+    #expect(frame.content.isDimmed)
+    #expect(frame.nextChange == nil)
+}
+
+@Test func holdsTheLineItHadReachedWhenPlaybackDisappearsWithoutAPause() {
+    var engine = engine()
+
+    engine.observeNothingPlaying(at: t0 + 11)
+
+    let frame = engine.frame(at: t0 + 600)
+    #expect(frame.content.currentLine == .lyric("first"))
+    #expect(frame.content.isDimmed)
+    #expect(frame.nextChange == nil)
+}
+
+@Test func carriesOnWhenTheSameTrackResumesAfterNothingWasPlaying() {
+    var engine = engine()
+    engine.observe(playback(at: 15, isPlaying: false, observedAt: t0 + 15))
+    engine.observeNothingPlaying(at: t0 + 21)
+
+    engine.observe(playback(at: 15, observedAt: t0 + 100))
+
+    let frame = engine.frame(at: t0 + 101)
+    #expect(frame.content.currentLine == .lyric("second"))
+    #expect(!frame.content.isDimmed)
+    #expect(frame.nextChange == t0 + 105)
+}
+
+@Test func showsTheDimmedPlaceholderWhenNothingHasPlayedYet() {
+    var engine = LyricsEngine()
+
+    engine.observeNothingPlaying(at: t0)
+
+    #expect(engine.frame(at: t0 + 1).content.currentLine == .placeholder)
+    #expect(engine.frame(at: t0 + 1).content.isDimmed)
+}

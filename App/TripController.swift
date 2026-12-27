@@ -147,12 +147,16 @@ final class TripController: ObservableObject {
         switch await playbackSource.fetch() {
         case .playback(let playback, let measuredAt):
             // 校准: the engine re-locates the 当前行 when this differs from what it expected.
-            engine.observe(playback.map {
-                PlaybackObservation(
-                    trackID: $0.track?.id, position: $0.position, isPlaying: $0.isPlaying, observedAt: measuredAt)
-            })
+            if let playback {
+                engine.observe(PlaybackObservation(
+                    trackID: playback.track?.id, position: playback.position, isPlaying: playback.isPlaying,
+                    observedAt: measuredAt))
+                followTrack(playback.track)
+            } else {
+                // Spotify stops reporting a paused track after a few seconds: hold the line, keep the track.
+                engine.observeNothingPlaying(at: measuredAt)
+            }
             notePoll(playback.map { $0.isPlaying ? "playing" : "paused" } ?? "nothing playing", problem: nil)
-            followTrack(playback?.track)
             await refreshCard()
             return PollPacing.delay(after: .answered)
         case .rateLimited(let retryAfter):

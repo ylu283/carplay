@@ -55,14 +55,14 @@ private let playingTrack = Data("""
 
 // MARK: - Pacing requests
 
-@Test func asksAgainAfterFiveSecondsNormally() {
-    #expect(PollPacing.delay(after: .answered) == 5)
-    #expect(PollPacing.delay(after: .failed) == 5)
+@Test func asksAgainAfterTwoSecondsNormally() {
+    #expect(PollPacing.delay(after: .answered) == 2)
+    #expect(PollPacing.delay(after: .failed) == 2)
 }
 
 @Test func waitsAsLongAsSpotifyAsksWhenRateLimited() {
     #expect(PollPacing.delay(after: .rateLimited(retryAfter: 30)) == 30)
-    #expect(PollPacing.delay(after: .rateLimited(retryAfter: 1)) == 5)
+    #expect(PollPacing.delay(after: .rateLimited(retryAfter: 1)) == 2)
     #expect(PollPacing.delay(after: .rateLimited(retryAfter: nil)) == 30)
 }
 

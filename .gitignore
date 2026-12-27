@@ -15,6 +15,7 @@ prototype/**/results/**/*.jpg
 prototype/**/results/**/*.HEIC
 prototype/**/results/**/*.png
 PROTOTYPE-log.txt
+trip-log*.txt
 PROTOTYPE-results.env
 
 # Secrets (Spotify client ID, tokens) never go in git

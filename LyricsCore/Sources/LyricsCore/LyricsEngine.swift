@@ -92,7 +92,7 @@ public struct LyricsEngine: Sendable {
         lyricsTrackID = trackID
     }
 
-    /// Records the latest 播放状态; nil when nothing is playing.
+    /// Records the latest 播放状态; nil when it cannot be known (signed out), which clears the card.
     ///
     /// 校准: a different track, a pause or resume, or a position further from the expected one than
     /// the threshold re-locates the 当前行. Anything smaller is measurement noise: it never changes
@@ -106,6 +106,14 @@ public struct LyricsEngine: Sendable {
             guard refined.frame(at: new.observedAt).content == frame(at: new.observedAt).content else { return }
         }
         observation = new
+    }
+
+    /// Records that Spotify reports nothing playing, which it does a few seconds into a pause.
+    /// The card holds the line it had reached, as it does while paused.
+    public mutating func observeNothingPlaying(at now: Date) {
+        guard let last = observation, last.isPlaying else { return }
+        observation = PlaybackObservation(
+            trackID: last.trackID, position: last.position(at: now), isPlaying: false, observedAt: now)
     }
 
     public func frame(at now: Date) -> CardFrame {
