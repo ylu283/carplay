@@ -1,5 +1,6 @@
 import Foundation
 import LyricsCore
+import UIKit
 
 /// Runs a 行程: keeps the app alive and keeps the 歌词卡片 showing the right lines.
 @MainActor
@@ -58,8 +59,17 @@ final class TripController: ObservableObject {
     /// Identifies the latest `refreshCard` call, so an older one that was mid-flight stands down.
     private var refreshGeneration = 0
 
-    func start() async {
-        guard !inTrip, !isStarting else { return }
+    /// What asked for a 行程 to start or stop, for the log.
+    enum Trigger: String {
+        case app
+        case shortcut
+    }
+
+    func start(from trigger: Trigger = .app) async {
+        guard !inTrip, !isStarting else {
+            log.record("start from \(trigger.rawValue) ignored: already in a trip")
+            return
+        }
         isStarting = true
         defer { isStarting = false }
 
@@ -70,6 +80,7 @@ final class TripController: ObservableObject {
         do {
             try await presenter.start(showing: content)
         } catch {
+            log.record("start from \(trigger.rawValue) failed, \(circumstances)")
             report("无法启动歌词卡片：\(error.localizedDescription)")
             return
         }
@@ -78,6 +89,8 @@ final class TripController: ObservableObject {
         lastPollOutcome = nil
         inTrip = true
         log.beginTrip()
+        log.record("started from \(trigger.rawValue), \(circumstances)")
+        keepAlive.onEvent = { [weak self] in self?.log.record($0) }
         keepAlive.start()
 
         // The card cannot be restarted from the background, so if it is dismissed the 行程 is over.
@@ -97,8 +110,20 @@ final class TripController: ObservableObject {
         }
     }
 
-    func stop() async {
-        if inTrip { log.record("trip stop") }
+    /// Where the app is and what it is allowed, at the moment a 行程 starts: what decides whether it can.
+    private var circumstances: String {
+        let state: String
+        switch UIApplication.shared.applicationState {
+        case .active: state = "foreground"
+        case .inactive: state = "inactive"
+        case .background: state = "background"
+        @unknown default: state = "unknown"
+        }
+        return "app \(state), location permission \(keepAlive.permission)"
+    }
+
+    func stop(from trigger: Trigger = .app) async {
+        if inTrip { log.record("trip stop from \(trigger.rawValue)") }
         inTrip = false
         trackTitle = nil
         lyricsStatus = .noTrack

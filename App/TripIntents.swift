@@ -10,7 +10,7 @@ struct StartTripIntent: LiveActivityIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let trip = TripController.shared
-        await trip.start()
+        await trip.start(from: .shortcut)
         guard trip.inTrip else {
             throw TripIntentError(message: trip.lastError?.message ?? "无法启动歌词卡片。")
         }
@@ -26,7 +26,7 @@ struct StopTripIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await TripController.shared.stop()
+        await TripController.shared.stop(from: .shortcut)
         return .result()
     }
 }
