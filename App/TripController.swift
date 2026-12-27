@@ -36,8 +36,13 @@ final class TripController: ObservableObject {
     private lazy var playbackSource = SpotifyPlaybackSource(auth: spotify)
     private let lyricsSource = LyricsSource()
     /// Lyrics already looked up, kept in the app's own storage on the phone.
-    private let lyricsLibrary = LyricsLibrary(
-        directory: URL.applicationSupportDirectory.appendingPathComponent("Lyrics", isDirectory: true))
+    /// The folder name carries a number that goes up when the way lyrics are chosen changes, so that
+    /// lyrics chosen the old way are looked up afresh.
+    private let lyricsLibrary: LyricsLibrary = {
+        let storage = URL.applicationSupportDirectory
+        try? FileManager.default.removeItem(at: storage.appendingPathComponent("Lyrics", isDirectory: true))
+        return LyricsLibrary(directory: storage.appendingPathComponent("Lyrics-2", isDirectory: true))
+    }()
     private let presenter = CardPresenter()
     private var engine = LyricsEngine()
     private var shownContent: CardContent?

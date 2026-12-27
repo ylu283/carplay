@@ -6,7 +6,17 @@ struct LyricsSource {
     func lyrics(for track: Track) async -> LyricsAnswer {
         switch await get(LRCLIB.exactMatchURL(for: track)) {
         case .body(let data):
-            if let lyrics = try? LRCLIB.lyrics(fromRecord: data, for: track) { return .found(lyrics) }
+            if let lyrics = try? LRCLIB.lyrics(fromRecord: data, for: track) {
+                guard lyrics.isFragmented else { return .found(lyrics) }
+                // Every phrase on its own line flashes by on the card: prefer another record of the
+                // same track that keeps its lines whole, if the service has one.
+                if case .body(let results) = await get(LRCLIB.searchURL(for: track)),
+                   let whole = try? LRCLIB.leastFragmentedLyrics(fromSearchResults: results, for: track),
+                   !whole.isFragmented {
+                    return .found(whole)
+                }
+                return .found(lyrics)
+            }
         case .notFound, .refused:
             break
         case .unreachable:
@@ -18,7 +28,12 @@ struct LyricsSource {
             switch await get(url) {
             case .body(let data):
                 do {
-                    if let lyrics = try LRCLIB.lyrics(fromSearchResults: data, for: track) { return .found(lyrics) }
+                    // Only the search that also names the artist may choose between records by quality:
+                    // by title alone, the first that fits is the best guess at the right song.
+                    let lyrics = url == LRCLIB.searchURL(for: track)
+                        ? try LRCLIB.leastFragmentedLyrics(fromSearchResults: data, for: track)
+                        : try LRCLIB.lyrics(fromSearchResults: data, for: track)
+                    if let lyrics { return .found(lyrics) }
                 } catch {
                     return .failed
                 }

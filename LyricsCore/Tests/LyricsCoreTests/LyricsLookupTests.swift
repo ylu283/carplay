@@ -185,3 +185,50 @@ private func record(duration: Double, synced: String? = "[00:01.00]la") -> Strin
 
     #expect(items == [URLQueryItem(name: "track_name", value: "后来")])
 }
+
+// MARK: - Lyrics chopped into fragments
+
+/// A chorus as some records have it: every phrase its own line, each gone in about a second.
+private let fragments = "[00:10.00]Steam rolled hair\\n[00:11.30]look into the glare\\n[00:12.50]and pop it, brother\\n"
+    + "[00:13.50]Slick like 007\\n[00:14.80]man\\n[00:15.10]you fly like rockets\\n[00:17.00]"
+/// The same chorus a line at a time.
+private let wholeLines = "[00:10.00]Steam rolled hair, look into the glare and pop it, brother\\n"
+    + "[00:13.50]Slick like 007, man, you fly like rockets\\n[00:17.00]"
+
+@Test func recognisesLyricsChoppedIntoFragments() throws {
+    let chopped = try #require(try LRCLIB.lyrics(fromRecord: Data(record(duration: 200, synced: fragments).utf8), for: track))
+    let whole = try #require(try LRCLIB.lyrics(fromRecord: Data(record(duration: 200, synced: wholeLines).utf8), for: track))
+
+    #expect(chopped.isFragmented)
+    #expect(!whole.isFragmented)
+}
+
+@Test func doesNotCallLyricsFragmentedForTheOddShortLine() {
+    // One quick interjection among ordinary lines, as real songs have.
+    let lyrics = SyncedLyrics(lines: [
+        LyricLine(start: 10, text: "one"), LyricLine(start: 13, text: "two"), LyricLine(start: 16, text: "are you"),
+        LyricLine(start: 17, text: "three"), LyricLine(start: 20, text: "four"), LyricLine(start: 23, text: "five"),
+        LyricLine(start: 26, text: "six"),
+    ])
+
+    #expect(!lyrics.isFragmented)
+}
+
+@Test func picksTheSearchResultLeastChoppedIntoFragments() throws {
+    let results = "[\(record(duration: 200, synced: fragments)),"
+        + "\(record(duration: 240, synced: "[00:01.00]another recording\\n[00:09.00]")),"
+        + "\(record(duration: 200, synced: wholeLines))]"
+
+    let picked = try LRCLIB.leastFragmentedLyrics(fromSearchResults: Data(results.utf8), for: track)
+
+    #expect(picked?.lines.first?.text == "Steam rolled hair, look into the glare and pop it, brother")
+}
+
+@Test func picksTheEarlierSearchResultWhenNoneIsMoreFragmented() throws {
+    let results = "[\(record(duration: 200, synced: "[00:01.00]first\\n[00:05.00]")),"
+        + "\(record(duration: 200, synced: "[00:01.00]second\\n[00:05.00]"))]"
+
+    let picked = try LRCLIB.leastFragmentedLyrics(fromSearchResults: Data(results.utf8), for: track)
+
+    #expect(picked?.lines.first?.text == "first")
+}

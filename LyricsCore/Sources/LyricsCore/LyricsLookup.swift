@@ -110,6 +110,14 @@ public enum LRCLIB {
         try JSONDecoder().decode([Record].self, from: data).lazy.compactMap { lyrics(from: $0, for: track) }.first
     }
 
+    /// 同步歌词 from the search result that fits the track and is least chopped into fragments;
+    /// the earlier result when two are equal.
+    public static func leastFragmentedLyrics(fromSearchResults data: Data, for track: Track) throws -> SyncedLyrics? {
+        let fitting = try JSONDecoder().decode([Record].self, from: data).compactMap { lyrics(from: $0, for: track) }
+        // `min` keeps the first of equal elements.
+        return fitting.min { $0.fragmentShare < $1.fragmentShare }
+    }
+
     private static func lyrics(from record: Record, for track: Track) -> SyncedLyrics? {
         guard let duration = record.duration, abs(duration - track.duration) <= durationTolerance,
               let synced = record.syncedLyrics else { return nil }
@@ -132,4 +140,23 @@ public enum LRCLIB {
         let duration: Double?
         let syncedLyrics: String?
     }
+}
+
+extension SyncedLyrics {
+    /// A sung line that is over sooner than this is a fragment: gone before it can be read on the card.
+    static let fragmentDuration: TimeInterval = 1.5
+
+    /// The share of sung lines that are fragments. Some records give every phrase its own line.
+    var fragmentShare: Double {
+        var sung = 0
+        var fragments = 0
+        for (line, next) in zip(lines, lines.dropFirst()) where !line.text.isEmpty {
+            sung += 1
+            if next.start - line.start < Self.fragmentDuration { fragments += 1 }
+        }
+        return sung == 0 ? 0 : Double(fragments) / Double(sung)
+    }
+
+    /// True when so many lines are fragments that another record of the same track is worth looking for.
+    public var isFragmented: Bool { fragmentShare > 0.2 }
 }
